@@ -61,3 +61,97 @@ El correo al Owner incluye un enlace a `https://crm.zoho.eu/crm/org20093299576/t
 Para activar: actualizar la funci?n en CRM y publicar el ZIP de Bookings Manager. Probar un enlace desde Outlook en una nueva pesta?a autenticada, incluida una reserva fuera del filtro de la cola. La apertura completa por URL requiere esta comprobaci?n en CRM: las pruebas locales verifican el contenido del enlace y el manejo de PageLoad, pero no el transporte del par?metro por el host Zoho.
 
 Referencia SDK: https://help.zwidgets.com/help/v1.0.6/ZOHO.CRM.UI.WebTab.html y https://github.com/zoho/embeddedApp-js-sdk (PageLoad se registra antes de init).
+
+## INVALID_DATA / full rich-text reads - 2026-11-17
+
+Incident: MFSP2610929, booking 616617000170250991. Review_Notes metadata is
+rich_text (50000). Standard getRecord and COQL both returned a 507-character
+projection ending mid-note. This is not evidence of corrupted stored history:
+Zoho documents truncated rich-text projections and requires fetch_full_data.
+No notes on this booking were reconstructed, overwritten or sent by this fix.
+
+The old reviewnotes_repair function name returned INVALID_DATA and was absent
+from all 559 listed function definitions. The current widget routes repair as
+an allowlisted widget_operation through the OAuth-only widget_recordlease
+endpoint. It no longer requires a separately exposed repair function or any
+local function source. Earlier installation/source-file instructions above are
+historical and must not be followed.
+
+crmGetRecord hydrates nonempty Deals.Review_Notes using reviewnotes_read on that
+same authenticated gateway. The response must match the booking and explicitly
+confirm complete string content; errors never fall back to the partial JSON.
+Read failures do not modify the notes. The write/repair paths read the full
+rich-text field before comparison; source field content is never guessed from
+an incomplete projection.
+
+Repair is restricted to the actual authenticated Owner/Guest Relations user,
+checks the exact expected full value and prefix, preserves appended text, uses
+If-Unmodified-Since, rereads the full result, and never sends email or changes
+GR_Review_Pending. It holds the cooperating booking lease through the client.
+The existing save-and-notify function now also reads the complete field before
+history/concurrency checks; its save and notification business rules stay intact.
+
+Both modified CRM definitions were reread: source matches, active/no draft,
+OAuth-only, and the renewable lease protocol remains present. No function source
+was saved locally. No business function or repair was executed for verification.
+211 focused local tests pass, including >500-character document hydration,
+rejected/malformed/wrong-booking read responses and repair routing/locking.
+These do not establish remote execution or browser acceptance. Publish/reload
+the updated widget to stop calls to the missing legacy function.
+
+Reference:
+https://www.zoho.com/crm/developer/docs/api/v8/get-rich-text-fields.html
+
+## Review Notes membership policy - 2026-11-17
+
+User explicitly authorized editing/repair by anyone with widget access.
+Published and reread widget_recordlease and reviewnotes_saveandnotify now keep
+active authenticated User_Relationships member authorization but remove the
+Owner/Guest Relations identity-only gate for Review Notes repair and editing.
+Actor identity still comes from Zoho reserved context. Conditional writes,
+complete rich-text reads, one-note changes and lease behavior remain intact.
+
+The existing notification recipient rule remains: a Guest Relations edit goes
+to Owner; edits by other members go to Guest Relations. Non-GR additions/edits
+now set GR_Review_Pending just as Owner additions/edits did previously. Repair
+still sends no mail and does not alter that checkbox. Existing required
+recipient configuration validation remains unchanged.
+
+Both sources match publication readback, active/no draft, OAuth-only. No business
+function was executed or note/email created to verify this permission change.
+No local widget code change or new widget publication is required for this
+server-side policy adjustment (the preceding full-read/gateway widget update
+must already be deployed to use that route).
+
+## Repair verification, load cost and wider panel - 2026-11-17
+
+User reported repair acknowledged but readback not verified, with slow panel
+loading. The exact live full-field mismatch has not been independently retrieved
+through the connector; no notes were rewritten to reproduce it.
+
+Frontend and CRM now ignore only empty div/p/span/br wrappers around a COMPLETE
+valid JSON document, including br attributes. Literal HTML inside note bodies
+and real appended text are preserved. Malformed documents are never rebuilt
+from a fragment. Gateway read/save/repair expectations normalize that same outer
+format; repair readback compares parsed/serialized documents rather than raw
+byte strings. A format-only repair is a read-only no-op. Semantic mismatch still
+fails closed; this does not assert that every possible CRM content rewrite is
+safe. Existing saved imported notes are not deleted automatically.
+
+Opening notes now acquires once (no immediate redundant renew) and requests only
+the complete Review Notes. The read-only gateway branch skips a duplicate base
+booking read; repair retains fresh metadata and If-Unmodified-Since. No business
+write runs merely to show formatting-only content. Save concurrency checks and
+active widget membership policy remain. Functions reread active/no draft,
+OAuth-only, exact expected source matched.
+
+The panel is up to 760px wide with full-width mobile fallback. Opening has a
+240ms slide/fade and backdrop fade; close waits for a 180ms exit animation.
+Reduced motion skips movement. Loading can be cancelled; late acquisition is
+released without loading a closed panel. Closing while saving stays blocked.
+
+217 focused client tests pass, including literal HTML preservation, real appended
+text, format-only no-write recovery, notes-only loading, reduced-motion close,
+animated close completion and cancellation during acquisition. Tests do not
+prove live Deluge execution or rendered browser acceptance. Publish/reload the
+new widget; controlled acceptance on MFSP2610929 is still required.

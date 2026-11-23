@@ -1,0 +1,102 @@
+[
+  {
+    "name": "sync-bean.gif",
+    "original_bytes": 2179509,
+    "optimized_bytes": 1124925,
+    "original_size": [
+      640,
+      362
+    ],
+    "optimized_size": [
+      223,
+      126
+    ],
+    "original_frames": 105,
+    "optimized_frames": 103,
+    "duration_ms": 7350,
+    "loop": 0,
+    "mean_rgb_rms_error_at_output_size": 4.887,
+    "original_sha256": "0dedee71f579a02a73476b03c85dc66e87a3783bd93fc65e4df34ceb91c90870",
+    "optimized_sha256": "38156e99675874fc0a314d69eda1f2446900174747c86dc21561016f9971cbac"
+  },
+  {
+    "name": "sync-boy.gif",
+    "original_bytes": 1461284,
+    "optimized_bytes": 149925,
+    "original_size": [
+      500,
+      330
+    ],
+    "optimized_size": [
+      191,
+      126
+    ],
+    "original_frames": 21,
+    "optimized_frames": 21,
+    "duration_ms": 2520,
+    "loop": 0,
+    "mean_rgb_rms_error_at_output_size": 1.435,
+    "original_sha256": "bf2d09c50a665e472997b8b697ff767e1e92092ad50ef7732298448887c4047a",
+    "optimized_sha256": "8479532d1f9f909e89109c1d9db79f213e4f6ffe607c9420060e32e991442320"
+  },
+  {
+    "name": "sync-kermit.gif",
+    "original_bytes": 935987,
+    "optimized_bytes": 682785,
+    "original_size": [
+      165,
+      221
+    ],
+    "optimized_size": [
+      94,
+      126
+    ],
+    "original_frames": 69,
+    "optimized_frames": 69,
+    "duration_ms": 6900,
+    "loop": 0,
+    "mean_rgb_rms_error_at_output_size": 4.375,
+    "original_sha256": "3a406262a0df91e003d78da33388b0ae82f98acaac2ecfd73605fafc7aa1dc32",
+    "optimized_sha256": "648c497c9920d57e40213782e71cda420c5f6ee7ac394d48ebb96d57345b514d"
+  },
+  {
+    "name": "sync-meditation.gif",
+    "original_bytes": 796288,
+    "optimized_bytes": 181674,
+    "original_size": [
+      498,
+      330
+    ],
+    "optimized_size": [
+      190,
+      126
+    ],
+    "original_frames": 15,
+    "optimized_frames": 15,
+    "duration_ms": 750,
+    "loop": 0,
+    "mean_rgb_rms_error_at_output_size": 6.802,
+    "original_sha256": "1ffaaf058bd4b7c74b0c6740ca42944e2ff1fa6f0d6cf2fc0e8be019ca47eb3a",
+    "optimized_sha256": "8ee4e3b5afe643660d167209fda5e044c0657bd93197085b8e398950a5ddd576"
+  },
+  {
+    "name": "sync-typing.gif",
+    "original_bytes": 1076433,
+    "optimized_bytes": 411597,
+    "original_size": [
+      500,
+      280
+    ],
+    "optimized_size": [
+      224,
+      125
+    ],
+    "original_frames": 19,
+    "optimized_frames": 19,
+    "duration_ms": 570,
+    "loop": 0,
+    "mean_rgb_rms_error_at_output_size": 4.692,
+    "original_sha256": "a1fadf8f8e7a6d6fd39eb968a4be8d3f6f432223754c8c808f36934b4261e240",
+    "optimized_sha256": "5c3fa5e372e8cc40fa4175ea9190fe6c5a4c92c48428c735e4370dba3f6f44a7"
+  }
+]

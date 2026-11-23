@@ -5,6 +5,25 @@ const focusable = root => [...root.querySelectorAll('button, a[href], input, sel
 const setAttribute = (element, name, value) => {
   if (element.getAttribute(name) !== String(value)) element.setAttribute(name, String(value));
 };
+const generatedTooltips = new WeakMap();
+
+export function normalizeTooltip(control) {
+  const title = control.getAttribute("title");
+  if (title === null) return;
+  const previous = generatedTooltips.get(control);
+  const custom = control.getAttribute("data-tooltip");
+  if (!custom || custom === previous) {
+    if (title) setAttribute(control, "data-tooltip", title);
+    else control.removeAttribute("data-tooltip");
+    generatedTooltips.set(control, title);
+  }
+  if (title && control.matches("button, a, [role='button']") && !control.textContent.trim() &&
+      !control.hasAttribute("aria-label") && !control.hasAttribute("aria-labelledby")) {
+    control.setAttribute("aria-label", title);
+  }
+  // The custom tooltip replaces the browser tooltip, rather than duplicating it.
+  control.removeAttribute("title");
+}
 
 export function confirmRegeneration() {
   return new Promise(resolve => {
@@ -122,7 +141,7 @@ export function enhanceLookup(select) {
 
 export function initInterfaceSystem() {
   const groups = [
-    [".page-tabs", {"tab-booking":"manage-booking-panel","tab-services":"manage-services-panel","tab-documents":"manage-documents-panel","tab-emails":"manage-emails-panel","tab-tasks":"manage-tasks-panel","tab-payments":"manage-payments-panel","tab-reports":"manage-reports-panel","summary-view-communication":"manage-booking-panel"}],
+    [".page-tabs", {"tab-booking":"manage-booking-panel","tab-services":"manage-services-panel","tab-emails":"manage-emails-panel","tab-tasks":"manage-tasks-panel","tab-payments":"manage-payments-panel","tab-reports":"manage-reports-panel","summary-view-communication":"manage-booking-panel"}],
     [".summary-mode-switch--details", {"summary-view-basic":"summary-content","summary-view-financial":"summary-content","summary-view-travelers":"summary-travelers-view"}],
     [".service-detail-tabs", {"service-detail-tab-basic":"service-detail-content","service-detail-tab-financial":"service-detail-content","service-detail-tab-step":"service-detail-content"}],
     [".mail-status-switch", {"mail-filter-draft":"active-mail-list","mail-filter-sent":"active-mail-list"}],
@@ -272,13 +291,9 @@ export function initInterfaceSystem() {
         if (!link.title) link.title = "Opens in a new tab";
       }
     });
-    document.querySelectorAll('button[title], a[title]').forEach(control => {
-      // Documents owns its tooltips, including positioning inside the modal.
-      if (control.closest(".document-studio, .documents-library")) return;
-      if (!control.hasAttribute("data-tooltip")) control.setAttribute("data-tooltip", control.title);
-    });
+    document.querySelectorAll('button[title], a[title], [data-tooltip][title]').forEach(normalizeTooltip);
     document.querySelectorAll("input[readonly],textarea[readonly]").forEach(control => {
-      if (!control.title) control.title = "Read only";
+      if (!control.title && !control.hasAttribute("data-tooltip")) control.title = "Read only";
     });
     document.querySelectorAll(".prepayment-reference-name").forEach(reference => {
       if (reference.dataset.copyReady) return;
@@ -318,7 +333,7 @@ export function initInterfaceSystem() {
     if (scheduled) return;
     scheduled = true; requestAnimationFrame(() => { scheduled = false; sync(); });
   };
-  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "disabled", "readonly"] });
+  new MutationObserver(schedule).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "hidden", "disabled", "readonly", "title", "data-tooltip"] });
   document.addEventListener("change", schedule);
   document.addEventListener("pointerdown", event => {
     document.querySelectorAll(".service-multi-filter-menu:not([hidden])").forEach(menu => {

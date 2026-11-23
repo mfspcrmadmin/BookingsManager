@@ -8,7 +8,6 @@ export const WIDGET_PROFILE_PERMISSIONS = Object.freeze(Object.fromEntries([
   "Finance Standard", "Product Standard", "Administrator", "Finance Administrator", "Product Administrator"
 ].map(profile => [normalizeWidgetProfile(profile), Object.freeze({
   adminActions: profile === "Administrator",
-  manageDocuments: profile === "Administrator",
   managePrepaymentRequester: ["Administrator", "Finance Administrator"].includes(profile),
   overridePrepaymentCutoff: ["Administrator", "Finance Administrator"].includes(profile),
   editableTagFields: Object.freeze(profile === "Administrator" ? ["Sales_Tags_JSON", "Reservations_Tags_JSON"] : profile === "Sales Standard" ? ["Sales_Tags_JSON"] : ["Reservations Standard", "Sales-Res Standard"].includes(profile) ? ["Reservations_Tags_JSON"] : [])
@@ -30,6 +29,6 @@ export function resolveWidgetRelationship(state, records = state.bookingTagRelat
 export function getWidgetPermissions(state, records) {
   const relationship = resolveWidgetRelationship(state, records);
   return relationship ? WIDGET_PROFILE_PERMISSIONS[normalizeWidgetProfile(relationship.Profile)] : Object.freeze({
-    adminActions: false, manageDocuments: false, managePrepaymentRequester: false, overridePrepaymentCutoff: false, editableTagFields: Object.freeze([])
+    adminActions: false, managePrepaymentRequester: false, overridePrepaymentCutoff: false, editableTagFields: Object.freeze([])
   });
 }

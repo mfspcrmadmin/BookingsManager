@@ -4,12 +4,12 @@ const labels = {
   project_creation: "Ezus project creation", project_preparation: "Project preparation",
   reservation_assignment: "Reservation assignment", auto_assignment: "Automatic assignment",
   booking_won_followup: "Booking confirmation follow-up", reservation_notice: "Assignment emails",
-  sync_full: "Full Ezus synchronization", sync_project: "Project synchronization",
-  sync_travelers: "Traveler synchronization", sync_services: "Service synchronization",
+  sync_full: "Full Ezus sync", sync_project: "Project sync",
+  sync_travelers: "Traveler sync", sync_services: "Service sync",
   sync_project_travelers: "Project and traveler synchronization", sync_project_services: "Project and service synchronization",
   sync_travelers_services: "Traveler and service synchronization",
-  ezus_create: "Create Ezus project", project: "Confirm project", workdrive: "WorkDrive folder", desk: "Desk ticket",
-  travelers: "Travelers", services: "Services", alternative: "Alternative link", audit: "Sync audit",
+  ezus_create: "Create Ezus project", project: "Project sync", workdrive: "WorkDrive folder", desk: "Desk ticket",
+  travelers: "Travelers", services: "Services", alternative: "Alternative link", audit: "Sync audit", refresh: "Refreshing booking",
   representative: "Reservation Rep", priority: "Priority", owners: "CRM and Desk owners", ezus_stage: "Ezus stage",
   sync: "Synchronization", notifications: "Notifications", reservation: "Reservation email", sales: "Sales email"
 };
@@ -21,7 +21,7 @@ const phasePlans = {
 };
 
 const spinner = '<span class="workflow-recovery-spinner" aria-hidden="true"></span>';
-const actionLabels = { stop: "Closing recovery...", review: "Recording review...", resume: "Resuming remaining steps..." };
+const actionLabels = { stop: "Closing recovery", review: "Saving review", resume: "Continuing operation" };
 
 export function parseWorkflowRecoveryResult(value) {
   for (let depth = 0; depth < 8; depth++) {
@@ -38,69 +38,97 @@ export function parseWorkflowRecoveryResult(value) {
   throw new Error("CRM returned an unreadable recovery result. Check its status before trying again.");
 }
 
-export function workflowRecoveryMarkup({ operations = [], error = "", loading = false, busy = false, pendingAction = "" } = {}) {
+export function workflowRecoveryMarkup({ operations = [], error = "", loading = false, busy = false, pendingAction = "", modalOpen = false, activeOperationId = "", operationErrors = {}, expandedOperationIds = [] } = {}) {
   const disabled = busy || loading ? " disabled" : "";
-  const cards = operations.map(op => {
+  const suggestPreparationFirst = operations.some(op => op.kind === "project_preparation") && operations.some(op => String(op.kind).startsWith("sync_"));
+  const displayedOperations = suggestPreparationFirst ? [...operations].sort((a, b) => Number(b.kind === "project_preparation") - Number(a.kind === "project_preparation")) : operations;
+  const cards = displayedOperations.map(op => {
     const id = escapeHtml(String(op.operation_id));
+    const continuing = busy && pendingAction === "resume" && String(op.operation_id) === activeOperationId;
+    const failure = operationErrors[String(op.operation_id)];
+    const opened = continuing || failure || expandedOperationIds.includes(String(op.operation_id)) ? ' open' : '';
+    const failureMarkup = failure ? '<div class="workflow-recovery-error" role="alert"><strong>Could not continue</strong><p>' + escapeHtml(failure) + '</p></div>' : '';
     const plan = phasePlans[op.kind] || (String(op.kind).startsWith("sync_")
       ? ["project", "travelers", "services"].filter(phase => op.kind === "sync_full" || String(op.kind).includes(phase)).concat(String(op.kind).includes("services") || op.kind === "sync_full" ? ["alternative", "audit"] : ["audit"]) : []);
     const known = op.phases || [];
     const ordered = plan.map(phase => known.find(step => step.phase === phase) || { phase, state: "Not started", can_review: false })
-      .concat(known.filter(step => !plan.includes(step.phase)));
+      .concat(known.filter(step => !plan.includes(step.phase)))
+      .concat(continuing ? [{ phase: "refresh", state: "Not started", can_review: false }] : []);
     const confirmedCount = ordered.filter(step => step.state === "Completed").length;
-    const waitingCount = ordered.filter(step => step.state === "Not started").length;
     const focus = ordered.find(step => step.state === "Started" || step.state === "Uncertain")
       || ordered.find(step => step.state !== "Completed" && step.state !== "Not started")
       || ordered.find(step => step.state !== "Completed");
-    const phaseName = step => labels[step.phase] || step.phase;
+    const phaseName = step => labels[step.phase] || (step.phase === "services_plan" ? "Prepare service blocks"
+      : /^services_b\d+$/.test(step.phase) ? "Service block " + (Number(step.phase.slice(10)) + 1) : step.phase);
     const stateName = step => step.state === "Completed" ? "Confirmed" : step.state === "Not started" ? "Not started"
-      : step.state === "Started" ? "Unconfirmed / may be running" : step.state === "Uncertain" ? "Check result" : "Needs recovery";
-    const reviewButton = step => step?.can_review && step.state !== "Completed"
-      ? '<button class="button secondary compact" type="button" data-recovery-action="review" data-operation-id="' + id + '" data-phase="' + escapeHtml(step.phase) + '"' + disabled + '>Review ' + escapeHtml(phaseName(step).toLowerCase()) + '</button>' : '';
-    const phases = ordered.map(step => '<li><span>' + escapeHtml(phaseName(step)) + '</span><span class="workflow-recovery-state' +
-      (step.state === "Completed" ? ' is-confirmed' : '') + '">' + stateName(step) + '</span>' +
-      (step === focus ? '' : reviewButton(step)) + '</li>').join("");
+      : step.state === "Started" ? "Result pending" : step.state === "Uncertain" ? "Check result" : "Needs attention";
+    const reviewButton = step => step?.can_review && !op.may_be_running && step.state !== "Completed"
+      ? '<button class="button secondary compact" type="button" aria-label="Review ' + escapeHtml(phaseName(step).toLowerCase()) + ' result" data-recovery-action="review" data-operation-id="' + id + '" data-phase="' + escapeHtml(step.phase) + '"' + disabled + '>Review result</button>' : '';
+    const phases = ordered.map(step => {
+      const active = continuing && step === focus;
+      const color = step.state === "Completed" ? 'confirmed' : active || step.state === "Started" ? 'running'
+        : step.state === "Uncertain" || step.state === "Failed" ? 'attention' : 'pending';
+      return '<li><span>' + escapeHtml(phaseName(step)) + '</span><span class="workflow-recovery-state is-' + color + '"' + (active ? ' role="status" aria-live="polite"' : '') + '>' +
+      (active && !modalOpen ? spinner : '') + (active ? 'In progress' : stateName(step)) + '</span>' +
+      (step === focus ? '' : reviewButton(step)) + '</li>';
+    }).join("");
     const running = op.may_be_running;
     const needsReview = op.needs_review || ordered.some(step => step.state === "Uncertain" || step.state === "Failed" && !op.can_resume);
-    const status = running ? "May still be running" : needsReview ? "Review needed" : op.can_resume ? "Ready to resume" : "Check status";
+    if (op.requires_admin_review && !running) {
+      return '<article class="workflow-recovery-card" data-operation-id="' + id + '">' +
+        '<div class="workflow-recovery-card-heading"><h3>Synchronization paused</h3><span class="workflow-recovery-badge is-review">Needs help</span></div>' +
+        '<p class="workflow-recovery-summary">Saved changes are kept. ' + (op.can_review ? 'Review the interrupted step before continuing.' : 'Contact Administration to finish this sync.') + '</p>' +
+        failureMarkup + '<details class="workflow-recovery-steps" data-operation-id="' + id + '"' + opened + '><summary>' + (op.can_review ? 'Administrator tools' : 'Details') + '</summary>' +
+        '<ul>' + phases + '</ul>' + (focus ? reviewButton(focus) : '') +
+        '<p class="workflow-recovery-meta">' + escapeHtml(labels[op.kind] || op.kind) + ' · #' + id + '</p>' +
+        (op.can_close ? '<button type="button" class="button tertiary compact" data-recovery-action="stop" data-operation-id="' + id + '"' + disabled + '>Close recovery</button>' : '') +
+        '</details></article>';
+    }
+    const continuingLabel = String(op.kind).startsWith("sync_") ? "Synchronizing" : "Continuing";
+    const status = continuing ? continuingLabel : failure ? "Blocked" : running ? "Result pending" : needsReview ? "Needs review" : op.can_resume ? "Ready to continue" : "Check status";
     let instruction = "";
     if (focus && needsReview && !running) {
       const phase = focus.phase;
       const system = ["reservation", "sales", "notifications"].includes(phase) ? "the recipients' mailboxes"
         : phase === "workdrive" ? "CRM and WorkDrive" : phase === "desk" || phase === "owners" ? "CRM and Desk"
         : ["project", "ezus_create", "travelers", "services", "alternative", "ezus_stage", "sync"].includes(phase) ? "CRM and Ezus" : "CRM";
-      instruction = "Check " + phaseName(focus).toLowerCase() + " in " + system + " before confirming the result or allowing a retry.";
+      instruction = "Check the result in " + system + ".";
     }
-    const summary = running ? "Wait for the current step to finish, then check its status."
-      : focus && needsReview ? phaseName(focus) + ": check the result before continuing."
-      : op.can_resume ? "Continue the remaining steps. Confirmed steps will be skipped."
-      : "Check the operation status before continuing.";
+    const summary = continuing ? (focus ? "Current step: " + phaseName(focus) : "Refreshing booking")
+      : running ? "This step may still be running. Refresh its status before continuing."
+      : op.can_resume ? "Completed steps will be skipped."
+      : "Refresh status to see the next step.";
     return '<article class="workflow-recovery-card" data-operation-id="' + id + '">' +
       '<div class="workflow-recovery-card-heading"><h3>' + escapeHtml(labels[op.kind] || op.kind) + '</h3><span class="workflow-recovery-badge' +
-      (needsReview && !running ? ' is-review' : '') + '">' + status + '</span></div>' +
-      '<p class="workflow-recovery-meta">' + (op.initiator ? 'Started by ' + escapeHtml(op.initiator) + ' &middot; ' : '') +
-      '<span class="workflow-recovery-id">#' + id + '</span></p>' +
-      '<p class="workflow-recovery-summary">' + escapeHtml(summary) + '</p>' +
+      (failure || needsReview && !running ? ' is-review' : op.can_resume ? ' is-ready' : '') + '">' + status + '</span></div>' +
+      failureMarkup +
+      (ordered.length && (op.kind === "project_preparation" || continuing || confirmedCount > 0) ? '<div class="workflow-recovery-progress" role="status" aria-live="polite"><progress max="' + ordered.length + '" value="' + confirmedCount + '" aria-label="Completed steps"></progress><span>' + confirmedCount + ' of ' + ordered.length + ' complete</span></div>' : '') +
+      (running || !needsReview ? '<p class="workflow-recovery-summary">' + escapeHtml(summary) + '</p>' : '') +
       (focus && (needsReview || running) ? '<div class="workflow-recovery-focus"><div><strong>' + escapeHtml(phaseName(focus)) +
-        '</strong><span class="workflow-recovery-state">' + stateName(focus) + '</span></div>' + reviewButton(focus) + '</div>' : '') +
-      (instruction ? '<p class="workflow-recovery-help">' + escapeHtml(instruction) + ' Unconfirmed steps are never retried automatically.</p>' : '') +
-      (!op.can_review && needsReview ? '<p class="workflow-recovery-help">Only the person who started this operation or an Administrator can record the review.</p>' : '') +
-      (op.can_resume ? '<div class="workflow-recovery-primary"><button type="button" class="button secondary compact" data-recovery-action="resume" data-operation-id="' + id + '"' + disabled + '>Resume remaining steps</button></div>' : '') +
-      '<details class="workflow-recovery-steps" data-operation-id="' + id + '"><summary>View all steps <span>' + confirmedCount + ' confirmed &middot; ' +
-      waitingCount + ' not started</span></summary><ul>' + phases + '</ul></details>' +
-      (op.can_close ? '<footer class="workflow-recovery-footer"><button type="button" class="button tertiary compact" data-recovery-action="stop" data-operation-id="' + id + '"' +
-        disabled + '>Close recovery...</button><span>Stops recovery tracking. Existing changes are kept.</span></footer>' : '') + '</article>';
+        '</strong>' + (instruction ? '<p>' + escapeHtml(instruction) + '</p>' : '<span class="workflow-recovery-state">' + stateName(focus) + '</span>') + '</div>' + reviewButton(focus) + '</div>' : '') +
+      (!op.can_review && needsReview && !running ? '<p class="workflow-recovery-help">The initiator or an Administrator can review this result.</p>' : '') +
+      '<details class="workflow-recovery-steps" data-operation-id="' + id + '"' + opened + '><summary>Steps and details</summary><ul>' + phases + '</ul>' +
+      '<p class="workflow-recovery-meta">' + (op.initiator ? 'Started by ' + escapeHtml(op.initiator) + '<br>' : '') + 'Recovery <span class="workflow-recovery-id">#' + id + '</span></p></details>' +
+      (op.can_resume || op.can_close ? '<footer class="workflow-recovery-footer">' +
+        (op.can_close ? '<span class="workflow-recovery-saved"><span aria-hidden="true">&#10003;</span>Closing keeps saved changes</span>' : '') +
+        '<div class="workflow-recovery-buttons">' +
+        (op.can_close ? '<span class="workflow-recovery-close-help"><button type="button" class="button tertiary compact" aria-describedby="close-recovery-help-' + id + '" data-recovery-action="stop" data-operation-id="' + id + '"' + disabled + '><span>Close recovery</span><svg class="workflow-recovery-info" aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10" cy="10" r="7.25"/><path d="M10 9v4.5"/><circle cx="10" cy="6.3" r=".85" fill="currentColor" stroke="none"/></svg></button><span class="workflow-recovery-tooltip" role="tooltip" id="close-recovery-help-' + id + '">Stops tracking this operation. Saved changes stay; unfinished steps are not completed.</span></span>' : '') +
+        (op.can_resume ? '<button type="button" class="button primary compact workflow-recovery-continue" data-recovery-action="resume" data-operation-id="' + id + '"' + disabled + '>' + (continuing ? continuingLabel : 'Continue') + ' <span aria-hidden="true">&#8594;</span></button>' : '') +
+        '</div></footer>' : '') + '</article>';
 
   }).join("");
-  return '<div class="workflow-recovery-heading"><strong>Operation recovery' + (operations.length ? ' (' + operations.length + ')' : '') + '</strong>' +
-    '<button class="button tertiary compact" type="button" data-recovery-action="refresh"' + disabled + '>' + (loading ? spinner + 'Checking status...' : 'Check status') + '</button></div>' +
-    (busy ? '<p role="status">' + spinner + escapeHtml(actionLabels[pendingAction] || "Working...") + '</p>' : '') +
+  const heading = operations.length && operations.every(op => String(op.kind).startsWith("sync_")) ? "Synchronization status" : "Pending operations";
+  return '<div class="workflow-recovery-heading"><strong>' + heading + (operations.length ? ' <span class="workflow-recovery-count">' + operations.length + '</span>' : '') + '</strong>' +
+    '<button class="button tertiary compact" type="button" data-recovery-action="refresh"' + disabled + '>' + (loading && !modalOpen ? spinner + 'Checking status' : 'Refresh status') + '</button></div>' +
+    (suggestPreparationFirst ? '<p class="workflow-recovery-order"><strong>Suggested order</strong><span>Project preparation &#8594; Ezus sync</span></p>' : '') +
+    (busy && !modalOpen && !(pendingAction === "resume" && operations.some(op => String(op.operation_id) === activeOperationId)) ? '<p class="workflow-recovery-activity" role="status">' + spinner + escapeHtml(actionLabels[pendingAction] || "Working") + '</p>' : '') +
     (error ? '<p role="alert">' + escapeHtml(error) + '</p>' : '') +
-    (cards || (loading ? '<p role="status">Checking pending operations...</p>' : !error ? '<p>No pending recovery steps were reported.</p>' : ''));
+    (cards ? '<div class="workflow-recovery-list">' + cards + '</div>' : (loading ? modalOpen ? '' : '<p role="status">Checking pending operations</p>' : !error ? '<p>No pending operations.</p>' : ''));
 }
 
 export function createWorkflowRecovery({ host, getContext, execute, beforeResume = () => {}, refresh = async () => {}, report = () => {} }) {
-  let sequence = 0, operations = [], busy = false, loading = false, error = "", dialog, focusAnchor, pendingAction = "";
+  let sequence = 0, operations = [], busy = false, loading = false, error = "", dialog, focusAnchor, pendingAction = "", activeOperationId = "";
+  const operationErrors = {}, expandedOperations = new Set();
   const same = snapshot => { const current = getContext(); return current.bookingId === snapshot.bookingId && current.workspaceId === snapshot.workspaceId; };
   const render = () => {
     if (!host) return;
@@ -110,7 +138,7 @@ export function createWorkflowRecovery({ host, getContext, execute, beforeResume
     else if (active && active !== globalThis.document?.body && !host.contains?.(active)) focusAnchor = null;
     host.hidden = !getContext().bookingId;
     host.setAttribute?.("aria-busy", String(busy || loading));
-    host.innerHTML = workflowRecoveryMarkup({ operations, busy, loading, error, pendingAction });
+    host.innerHTML = workflowRecoveryMarkup({ operations, busy, loading, error, pendingAction, modalOpen: !!dialog, activeOperationId, operationErrors, expandedOperationIds: [...expandedOperations] });
     for (const card of host.querySelectorAll?.('details[data-operation-id]') || []) if (opened.has(card.dataset.operationId)) card.open = true;
     if (focusAnchor && (!globalThis.document?.activeElement || globalThis.document.activeElement === globalThis.document.body)) {
       const target = [...(host.querySelectorAll?.('[data-recovery-action]') || [])].find(item => !item.disabled &&
@@ -119,8 +147,8 @@ export function createWorkflowRecovery({ host, getContext, execute, beforeResume
       else if (!busy && !loading) focusAnchor = null;
     }
   };
-  async function request(action, snapshot, data = {}) {
-    return parseWorkflowRecoveryResult(await execute({ requestBody: JSON.stringify({ ...data, action, bookingId: snapshot.bookingId }) }));
+  async function request(action, snapshot, data = {}, options = {}) {
+    return parseWorkflowRecoveryResult(await execute({ requestBody: JSON.stringify({ ...data, action, bookingId: snapshot.bookingId }) }, options));
   }
   async function load() {
     const snapshot = { ...getContext() }, ticket = ++sequence;
@@ -139,16 +167,35 @@ export function createWorkflowRecovery({ host, getContext, execute, beforeResume
       if (same(snapshot) && ticket === sequence) { loading = false; render(); }
     }
   }
-  function reset() { sequence++; operations = []; error = ""; loading = false; if (dialog && !busy) dialog.close(); render(); }
+  function reset() { sequence++; operations = []; error = ""; loading = false; expandedOperations.clear(); for (const id of Object.keys(operationErrors)) delete operationErrors[id]; if (dialog && !busy) dialog.close(); render(); }
   async function perform(action, operationId, data = {}) {
     if (busy) return;
     const snapshot = { ...getContext() };
     if (!snapshot.bookingId) throw new Error("Load the booking before reviewing an operation.");
-    pendingAction = action; busy = true; render();
+    delete operationErrors[String(operationId)];
+    if (action === "resume") expandedOperations.add(String(operationId));
+    pendingAction = action; activeOperationId = String(operationId); busy = true; render();
     try {
       if (action === "resume") await beforeResume(snapshot.bookingId);
       if (!same(snapshot)) throw new Error("The booking changed. Reopen recovery on the correct booking.");
-      const result = await request(action, snapshot, { ...data, operationId });
+      const result = await request(action, snapshot, { ...data, operationId }, { onProgress: result => {
+        if (action !== "resume" || !same(snapshot) || activeOperationId !== String(operationId)) return;
+        const selected = operations.find(op => String(op.operation_id) === String(operationId));
+        const progress = result.sync_progress || (selected?.kind === "project_preparation" && result.kind === "project_preparation"
+          ? { phases: ["project", "workdrive", "desk"], completed_phases: [
+            ...(result.project_confirmed === true ? ["project"] : []),
+            ...(result.workdrive_completed === true ? ["workdrive"] : []),
+            ...(result.desk_completed === true ? ["desk"] : [])] } : null);
+        if (!Array.isArray(progress?.phases) || !Array.isArray(progress.completed_phases) ||
+            !progress.phases.length || new Set(progress.phases).size !== progress.phases.length ||
+            progress.phases.some(phase => !(selected?.kind === "project_preparation" ? ["project", "workdrive", "desk"] : ["project", "travelers", "services", "alternative", "audit"]).includes(phase)) ||
+            progress.completed_phases.some(phase => !progress.phases.includes(phase))) return;
+        operations = operations.map(op => String(op.operation_id) !== String(operationId) ? op : { ...op,
+          phases: progress.phases.map(phase => progress.completed_phases.includes(phase)
+            ? { phase, state: "Completed", can_review: false }
+            : op.phases?.find(step => step.phase === phase) || { phase, state: "Not started", can_review: false }) });
+        render();
+      } });
       if (!same(snapshot)) return result;
       report(result.message || (action === "resume" ? "The remaining operation steps completed." : "Recovery review recorded."));
       if (action === "resume") {
@@ -159,8 +206,21 @@ export function createWorkflowRecovery({ host, getContext, execute, beforeResume
         }
       }
       return result;
+    } catch (cause) {
+      if (same(snapshot)) {
+        const message = cause.recovery?.context_changed && !cause.recovery?.context_reason
+          ? "The source data changed. This recovery cannot continue with its previous snapshot. Completed steps are kept. Ask Administration to review this recovery before starting a new sync."
+          : cause.message || "The result could not be confirmed. Refresh status before trying again.";
+        operationErrors[String(operationId)] = message;
+        const selected = operations.find(op => String(op.operation_id) === String(operationId));
+        report((labels[selected?.kind] || "Operation") + ": " + message + " See Steps and details in its card. Recovery #" + operationId, true);
+      }
+      throw cause;
     } finally {
-      busy = false; pendingAction = "";
+      busy = false; pendingAction = ""; activeOperationId = "";
+      // Refreshing this booking creates a new workspace ID. Clear the activity
+      // already rendered by its status request even when the old snapshot ended.
+      render();
       if (same(snapshot)) await load();
     }
   }
@@ -175,17 +235,24 @@ export function createWorkflowRecovery({ host, getContext, execute, beforeResume
     dialog = document.createElement("dialog");
     dialog.className = "workflow-recovery-dialog";
     dialog.setAttribute("aria-labelledby", "workflow-recovery-title");
-    dialog.innerHTML = '<form><h3 id="workflow-recovery-title">' + (stop ? 'Close this recovery' : 'Review ' + escapeHtml(labels[phase] || phase)) + '</h3>' +
-      '<p class="workflow-recovery-target">' + escapeHtml(labels[selected.kind] || selected.kind) + '<br>Recovery #' + escapeHtml(targetId) + '<br>Booking #' + escapeHtml(snapshot.bookingId) + '</p>' +
-      '<p>' + (stop ? 'Only this recovery record will be closed. It does not undo or delete changes already made in CRM, Ezus or Desk.' : 'Check the actual result in the relevant system first. Confirmed steps will be skipped; allowing a retry does not run it now.') + '</p>' +
-      (stop ? '' : '<label>Result after checking<select name="decision" required><option value="" disabled selected>Choose the checked result</option><option value="confirm">The step completed</option><option value="retry">Allow a retry after checking</option></select></label>') +
-      '<label class="workflow-recovery-check"><input name="reviewed" type="checkbox" required> I checked the result and any changes already made. If I allow a retry, I checked that it will not duplicate completed work.</label>' +
-      '<p data-feedback role="status"></p><div class="workflow-recovery-actions"><button class="button secondary compact" type="submit">Record review</button><button class="button tertiary compact" type="button" data-cancel>Cancel</button></div></form>';
+    dialog.setAttribute("aria-describedby", "workflow-recovery-description");
+    const submitLabel = stop ? "Close recovery" : "Save review";
+    dialog.innerHTML = '<form><header class="workflow-recovery-dialog-heading"><span class="workflow-recovery-dialog-icon" aria-hidden="true">' + (stop ? '✓' : '?') + '</span><div><h3 id="workflow-recovery-title">' + (stop ? 'Close recovery?' : 'Review result') + '</h3>' +
+      '<p>' + (stop ? 'Stop tracking this operation.' : escapeHtml(labels[phase] || phase)) + '</p></div></header>' +
+      '<div class="workflow-recovery-target"><strong>' + escapeHtml(labels[selected.kind] || selected.kind) + '</strong>' +
+      (snapshot.bookingReference ? '<span>' + escapeHtml(snapshot.bookingReference) + '</span>' : '') + '</div>' +
+      '<p id="workflow-recovery-description">' + (stop ? 'Saved changes stay in CRM, Ezus and Desk. Closing recovery does not complete unfinished steps.' : 'Check the result before choosing. Allowing a retry does not start it now.') + '</p>' +
+      (stop ? '' : '<label>What happened?<select name="decision" required><option value="" disabled selected>Choose a result</option><option value="confirm">Completed — keep the result</option><option value="retry">Not completed — allow a retry</option></select></label>') +
+      '<label class="workflow-recovery-check"><input name="reviewed" type="checkbox" required><span>' + (stop ? 'I checked this operation and want to close its recovery.' : 'I checked the result. A retry will not duplicate completed work.') + '</span></label>' +
+      '<details class="workflow-recovery-dialog-details"><summary>Reference details</summary><p>Recovery #' + escapeHtml(targetId) + '<br>Booking #' + escapeHtml(snapshot.bookingId) + '</p></details>' +
+      '<p data-feedback role="status" aria-live="polite"></p><div class="workflow-recovery-actions"><button class="button tertiary compact" type="button" data-cancel>Keep open</button><button class="button secondary compact" type="submit">' + submitLabel + '</button></div></form>';
     const form = dialog.querySelector("form"), feedback = dialog.querySelector("[data-feedback]"), submit = form.querySelector('[type="submit"]');
+    if (!stop) dialog.querySelector("[data-cancel]").textContent = "Cancel";
     dialog.querySelector("[data-cancel]").onclick = () => { if (!busy) dialog.close(); };
     dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
     dialog.addEventListener("close", () => {
       dialog.remove(); dialog = null;
+      render();
       if (previous?.isConnected) previous.focus();
       else {
         const card = [...(host?.querySelectorAll("details[data-operation-id]") || [])].find(item => item.dataset.operationId === operationId);
@@ -197,15 +264,15 @@ export function createWorkflowRecovery({ host, getContext, execute, beforeResume
       if (busy || !form.reportValidity()) return;
       if (!same(snapshot)) { feedback.textContent = "The booking changed. Close this dialog and reopen recovery."; return; }
       submit.disabled = true;
-      submit.innerHTML = spinner + (stop ? "Closing recovery..." : "Recording review...");
+      submit.innerHTML = spinner + (stop ? "Closing recovery" : "Saving review");
       form.setAttribute("aria-busy", "true");
       for (const control of form.querySelectorAll("input, select, [data-cancel]")) control.disabled = true;
       try {
         await perform(stop ? "stop" : "review", targetId, { phase, reviewed: form.elements.reviewed.checked, decision: stop ? "stop" : form.elements.decision.value });
         dialog?.close();
-      } catch (cause) { feedback.textContent = cause.message; }
+      } catch (cause) { feedback.setAttribute?.("role", "alert"); feedback.textContent = cause.message; }
       finally {
-        submit.disabled = false; submit.textContent = "Record review"; form.setAttribute("aria-busy", "false");
+        submit.disabled = false; submit.textContent = submitLabel; form.setAttribute("aria-busy", "false");
         for (const control of form.querySelectorAll("input, select, [data-cancel]")) control.disabled = false;
       }
     };
@@ -220,8 +287,7 @@ export function createWorkflowRecovery({ host, getContext, execute, beforeResume
     if (action === "refresh") { void load(); return; }
     if (action === "review" || action === "stop") { review(operationId, phase, action === "stop"); return; }
     if (action === "resume") {
-      const snapshot = { ...getContext() };
-      void perform(action, operationId).catch(cause => { if (same(snapshot)) report(cause.message, true); });
+      void perform(action, operationId).catch(() => { /* perform reports both in the card and the notification. */ });
     }
   });
   return { load, reset, perform };

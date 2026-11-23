@@ -1,7 +1,8 @@
-import { executeWorkflowOperation } from "./workflow-operation-api.js";
+import { executeWorkflowOperation, executeRecoverableFunction } from "./workflow-operation-api.js";
+import { assertEzusSyncConfirmed } from "./ezus-sync-guard.js";
 // Execute with the embedded CRM session: the OAuth connection owner must not
 // become the author of another user's Blueprint transition.
-export async function executeNativeBlueprint(args, crm = globalThis.ZOHO?.CRM) {
+export async function executeNativeBlueprint(args, crm = globalThis.ZOHO?.CRM, options = {}) {
   const fail = message => ({ success: false, message });
   if (typeof crm?.API?.updateBluePrint !== "function" || typeof crm?.API?.getBluePrint !== "function") {
     return fail("CRM cannot execute this action with your session. Reload the widget; no shared-user fallback was used.");
@@ -36,11 +37,36 @@ export async function executeNativeBlueprint(args, crm = globalThis.ZOHO?.CRM) {
     const booking = result?.data?.[0];
     if (!booking?.Ezus_Project_ID || !booking?.Booking_Workdrive_Folder_ID || booking.Booking_Workdrive_Folder_ID === "-") return fail("Create and confirm the Ezus project and WorkDrive folder before executing this transition.");
   }
+  const bookingWon = args.moduleApiName === "Deals" && (
+    ["616617000135728045", "616617000160099115"].includes(String(args.transitionId)) ||
+    /^(?:New\s+Booking\s+Won|Auto[\s-]*Assign(?:\s+Booking\s+Won)?)$/i.test(String(transition.name || "").trim()));
+  if (bookingWon) {
+    try {
+      const sync = await executeRecoverableFunction(crm, "syncprojectfromezus", {
+        bookingId: String(args.recordId), args: JSON.stringify({
+          options: { syncProject: true, syncTravelers: true, syncServices: true, dryRun: false, skipDeletes: false }
+        })
+      }, { onProgress: options.onProgress });
+      assertEzusSyncConfirmed(sync);
+      const confirmed = sync.sync_progress?.completed_phases;
+      if (!/^\d+$/.test(String(sync.operation_id || "")) || !Array.isArray(confirmed) ||
+          !["project", "travelers", "services", "alternative", "audit"].every(phase => confirmed.includes(phase))) {
+        throw new Error("CRM did not confirm every synchronization phase.");
+      }
+    } catch (error) {
+      return { ...fail("Synchronization could not be completed. Booking Won was not executed; the booking remains in its previous stage. " + error.message),
+        synchronization_failed: true, transition_completed: false, sync_recovery: error.recovery };
+    }
+  }
   data.Notes = [data.Notes, `Widget action requested by: ${user.name} <${user.email}>; CRM user ID: ${user.id}; Transition: ${transition.name} (${transition.id}).`].filter(Boolean).join("\n\n");
   // Preparations can take time. Recheck immediately before the only mutation.
   const gate = await read();
   if (String(gate.process_info.field_value || "") !== currentState || !gate.transitions.some(item => String(item.id) === String(args.transitionId) && item.criteria_matched !== false)) return fail("The workflow changed during preparation. Refresh; no transition was executed.");
   let result;
+  if (bookingWon) {
+    try { options.onProgress?.({ phase: "transition", message: "Synchronization confirmed. Updating booking status" }); }
+    catch (_) { /* Display feedback cannot interrupt or repeat the transition. */ }
+  }
   try {
     result = await crm.API.updateBluePrint({ ...config, BlueprintData: { blueprint: [{ transition_id: String(args.transitionId), data }] } });
   } catch (_) {

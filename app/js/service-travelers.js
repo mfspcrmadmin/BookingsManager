@@ -1,3 +1,4 @@
+import { simplifyErrorMessage } from "./app-feedback.js";
 import { crmExecuteFunction } from "./api.js";
 import { state } from "./state.js";
 import { escapeHtml } from "./utils.js";
@@ -71,7 +72,7 @@ export function openServiceTravelers(service, bookingId, trigger) {
           <details><summary>Room and passenger notes</summary><div class="service-traveler-fields"><label>Room type<select data-room aria-label="Room type for ${escapeHtml(name)}">${types.map(type => `<option value="${escapeHtml(type)}" ${type === room ? "selected" : ""}>${escapeHtml(type || "Not specified")}</option>`).join("")}</select></label><label>Room group<input data-group maxlength="100" value="${escapeHtml(assignment?.Room_Group || "")}" placeholder="For example, Room 1"></label><label>Service notes<textarea data-notes maxlength="32000" rows="3">${escapeHtml(assignment?.Service_Notes || "")}</textarea></label></div></details></article>`;
       }).join("") || '<p class="empty-state">No active booking participants are available.</p>';
       find("[data-review]").hidden = true;
-    } catch (error) { if (dialog.open) { message.textContent = error.message || "Could not load travelers."; mustReload = true; } }
+    } catch (error) { if (dialog.open) { message.textContent = simplifyErrorMessage(error.message || "Could not load travelers."); mustReload = true; } }
     finally { busy = false; controls(); }
   }
   preview.addEventListener("click", async () => {
@@ -87,7 +88,7 @@ export function openServiceTravelers(service, bookingId, trigger) {
       reviewed = result.changeCount ? changes : "";
       if (!result.changeCount) dirty = false;
       message.textContent = result.changeCount ? `${result.changeCount} change${result.changeCount === 1 ? "" : "s"} ready for your review.` : "Assignments already match your selection.";
-    } catch (error) { message.textContent = error.message; }
+    } catch (error) { message.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); }
     finally { busy = false; controls(); }
   });
   save.addEventListener("click", async () => {

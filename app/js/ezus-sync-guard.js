@@ -1,4 +1,4 @@
-export function assertEzusSyncEditsSaved(state, elements, bookingId, documents) {
+export function assertEzusSyncEditsSaved(state, elements, bookingId) {
   if (String(state.selectedBookingId) !== String(bookingId)) return;
   const service = state.selectedService;
   const notesChanged = service && elements.fieldServiceNotes &&
@@ -7,16 +7,16 @@ export function assertEzusSyncEditsSaved(state, elements, bookingId, documents) 
     state.serviceStatusDraftValue !== service.Status_EZUS;
   if (notesChanged || statusChanged || state.serviceStatusSaving || state.draftEditorOpen ||
     state.communicationContentEditorOpen || state.communicationInlineEdit || state.draftEditorSaving ||
-    state.draftSending || documents?.hasPendingChanges?.()) {
+    state.draftSending) {
     throw new Error("Save or cancel your pending changes before synchronizing or reloading this booking.");
   }
 }
 
-export function beginEzusSync(state, elements, bookingId, documents) {
+export function beginEzusSync(state, elements, bookingId) {
   const key = String(bookingId);
   state.syncingEzusBookingIds ||= {};
   if (state.syncingEzusBookingIds[key]) return false;
-  assertEzusSyncEditsSaved(state, elements, bookingId, documents);
+  assertEzusSyncEditsSaved(state, elements, bookingId);
   state.syncingEzusBookingIds[key] = true;
   state.syncingEzus = true;
   return true;
@@ -25,6 +25,18 @@ export function beginEzusSync(state, elements, bookingId, documents) {
 export function endEzusSync(state, bookingId) {
   delete state.syncingEzusBookingIds?.[String(bookingId)];
   state.syncingEzus = Object.keys(state.syncingEzusBookingIds || {}).length > 0;
+}
+
+export function createEzusSyncProgress(render) {
+  let latest;
+  const report = progress => { latest = progress; render(progress); };
+  report.complete = () => {
+    if (latest?.phase !== "refresh") return;
+    report({ ...latest, phase: "done", completed: latest.total, message: "Booking is up to date",
+      steps: latest.steps.map(step => ({ ...step, state: "done" })) });
+  };
+  report({ completed: null, total: null, phase: "prepare", message: "Preparing Ezus synchronization", steps: [] });
+  return report;
 }
 
 export function assertEzusSyncConfirmed(payload) {

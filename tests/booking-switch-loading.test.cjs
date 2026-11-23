@@ -10,6 +10,7 @@ test("switching closes the old booking immediately and only the latest request f
   const state = { activeTab: "payments", activePaymentTab: "cardPurchases", cardPurchases: [{ id: "old-card" }], selectedBookingId: "old", selectedBooking: { id: "old" }, bookingIndex: { next: { id: "next" }, last: { id: "last" } } };
   const noop = () => {};
   const context = vm.createContext({
+    automaticNotifications: { reset() {} },
     bookingTasks: { reset() {}, async ensure() {} },
     bookingDocuments: { reset() {}, sync() {}, async ensure() {} },
     state, elements: { bookingSearch: {} }, MODULES: { bookings: "Deals" },

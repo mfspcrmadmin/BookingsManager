@@ -1,3 +1,4 @@
+import { simplifyErrorMessage } from "./app-feedback.js";
 import { recordEditLocks } from "./record-edit-locks.js";
 import { crmGetRecord, crmGetAllRecords, crmUpdateRecord } from "./api.js";
 import { MODULES } from "./constants.js";
@@ -50,6 +51,7 @@ export async function openCardPurchaseDeletion(elements, state, recordId, onDele
   state.recordEditingLocksActive = true;
   const dialog = document.createElement("dialog");
   dialog.className = "booking-prepayment-details prepayment-management-dialog card-purchase-management-dialog";
+  dialog.setAttribute("data-edit-resource", MODULES.cardPurchases + ":" + recordId);
   dialog.setAttribute("aria-label", "Delete card transaction");
   dialog.innerHTML = '<form><header class="prepayment-edit-header"><div><h3>Delete card transaction</h3><p class="prepayment-edit-reference">' + escapeHtml(record.Name || record.id) + '</p></div><button type="button" class="prepayment-edit-close" data-dismiss aria-label="Close dialog">&times;</button></header><p>Delete this card transaction permanently? This action cannot be undone.</p><p data-feedback role="status"></p><footer><button type="button" class="button tertiary" data-cancel>Cancel</button><button type="submit" class="button danger">Delete card transaction</button></footer></form>';
   const form = dialog.querySelector("form"), feedback = dialog.querySelector("[data-feedback]");
@@ -70,7 +72,7 @@ export async function openCardPurchaseDeletion(elements, state, recordId, onDele
       // Read CRM again after confirmation; the accounting state may have changed.
       await deleteCardPurchase(state, bookingId, recordId, record.Modified_Time);
     } catch (error) {
-      feedback.textContent = error.message;
+      feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again.");
       return;
     } finally { busy = false; submit.disabled = false; }
     dialog.close();
@@ -164,6 +166,7 @@ export async function openCardPurchaseManagement(elements, state, recordId, onSa
   state.recordEditingLocksActive = true;
   const dialog = document.createElement("dialog");
   dialog.className = "booking-prepayment-details prepayment-management-dialog card-purchase-management-dialog";
+  dialog.setAttribute("data-edit-resource", MODULES.cardPurchases + ":" + recordId);
   dialog.setAttribute("aria-label", "Edit card transaction");
   const files = record.Supporting_Documents || [];
   const icon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16h14V8zM14 3v5h5M8 12h8M8 16h5"/></svg>';
@@ -201,7 +204,7 @@ export async function openCardPurchaseManagement(elements, state, recordId, onSa
       await recordEditLocks.check(MODULES.cardPurchases, recordId);
       await saveCardPurchaseEdit(state, bookingId, recordId, values);
     } catch (error) {
-      feedback.textContent = error.message;
+      feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again.");
       return;
     } finally {
       busy = false; submit.disabled = false; fieldset.disabled = false;

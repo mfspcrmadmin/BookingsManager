@@ -86,8 +86,6 @@ input[type=checkbox]:not([role=switch]), input[type=radio] { accent-color: var(-
 .booking-action-dialog-panel > form > .booking-action-dialog-footer { position: sticky; bottom: 0; background: #fff; padding-block: 12px; border-top: 1px solid var(--line); z-index: 2; }
 .booking-action-dialog-panel h4, .communication-editor h2 { font-size: 18px; line-height: 1.35; }
 .prepayment-reference-name { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
-.documents-library .documents-icon:disabled { cursor: not-allowed; }
-.documents-library .documents-date, .documents-library .documents-status, .documents-library .documents-type { font-size: 12px; }
 .studio-action-label { font: 600 12px var(--font-body); }
 .studio-header .studio-icon-button:has(.studio-action-label) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; width: auto; padding-inline: 9px; }
 .interface-feedback { position: fixed; z-index: 10050; right: 20px; bottom: 20px; width: min(460px, calc(100vw - 32px)); padding: 14px 44px 14px 16px; border: 1px solid #9ebeb0; border-left: 4px solid var(--accent); border-radius: 8px; background: #fff; box-shadow: 0 6px 24px #18372a26; color: var(--text); }
@@ -181,42 +179,6 @@ input[type=checkbox]:not([role=switch]), input[type=radio] { accent-color: var(-
 #manage-services-panel .services-table .status-pill--confirmed { background: #15803d; border-color: #15803d; color: #fff; }
 #manage-services-panel .button:disabled { opacity: 1; color: #66756d; background: #f3f5f4; border-color: #dce3df; }
 #manage-services-panel .service-group-actions .button:disabled, #manage-services-panel [data-text-size=reset]:disabled { background: transparent; border-color: transparent; }
-/* Documents chrome shares the widget controls; generated document content is untouched. */
-.documents-library .documents-create { display: inline-flex; align-items: center; gap: 6px; width: auto; min-width: 0; padding: 6px 10px; }
-.documents-library .documents-create svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; flex: none; }
-.documents-library .documents-create span { white-space: nowrap; }
-.documents-library .documents-library-actions { gap: 6px; }
-/* Document settings header, scroll body and footer are defined in document-settings.css. */
-.document-settings-dialog [data-status]:not(:empty) { padding: 8px 10px; border-left: 3px solid var(--danger); background: #fff7f5; overflow-wrap: anywhere; }
-.document-studio .studio-generation-status { overflow-wrap: anywhere; }
-:is(.documents-library,.document-studio) .button:disabled { opacity: 1; color: #66756d; background: #f3f5f4; border-color: #dce3df; }
-@media (max-width: 480px) {
-  .documents-library > .card-header { flex-wrap: wrap; gap: 8px; }
-  .documents-library .documents-library-actions { margin-left: auto; }
-}
-.document-create-dialog { background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: var(--surface-radius); padding: 24px; font: 13px/1.5 var(--font-body); overflow: auto; }
-.document-create-dialog h2 { font: 700 20px/1.35 var(--font-heading); }
-.document-create-dialog .documents-eyebrow { color: var(--accent-strong); }
-.document-create-dialog .document-type-option { padding: 12px; border-color: #cbd6d0; }
-.document-create-dialog .document-type-option:has(input:checked) { border-color: var(--accent); background: #edf5f2; }
-.document-create-dialog .document-type-option input[type=radio] { accent-color: var(--accent); }
-.document-create-dialog .document-type-option small { color: var(--muted); }
-.document-create-dialog .document-type-option:has(input:disabled) { opacity: 1; color: #66756d; }
-.document-create-dialog .studio-field input, .document-create-dialog .studio-field select { min-height: 36px; border-radius: 7px; }
-.document-create-dialog .document-type-option:has(input:disabled):not(:has(input:checked)) { opacity: 1; color: #66756d; background: #f5f7f6; }
-
-/* One focus treatment for editable fields; keep buttons and checkboxes distinct. */
-.document-studio :is(.studio-inspector,.document-settings-dialog,.document-import-dialog) :is(input:not([type="checkbox"]):not([type="radio"]),textarea,select,.studio-rich-input):focus,
-.document-create-dialog :is(input:not([type="checkbox"]):not([type="radio"]),textarea,select):focus {
-  border-color:var(--focus-ring,#0f766e);
-  outline:none;
-  box-shadow:0 0 0 3px rgb(15 118 110 / 14%);
-}
-@media (forced-colors:active) {
-  .document-studio :is(input,textarea,select,.studio-rich-input):focus,
-  .document-create-dialog :is(input,textarea,select):focus {outline:2px solid Highlight;outline-offset:2px;}
-}
-
 /* Service visibility shares the table display controls row. */
 #manage-services-panel .services-auxiliary-row .service-operational-filter {
   align-self: center; gap: 9px; padding: 7px 12px; border: 1px solid #b7dfd1;

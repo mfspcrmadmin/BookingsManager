@@ -7,6 +7,7 @@ import { getBookingPrepayment, ensurePrepaymentsLoaded, rememberCreatedPrepaymen
 
 const id = value => String(value && (value.id || value.value) || "");
 const cents = value => Math.round(Number(value) * 100);
+const lockedPrepayment = record => Boolean(record.Vendor_Payment) || ["Prepayment recorded", "Discard - Credit", "Discard - Already Paid", "Paid", "Cancelled"].includes(record.Accounting_Status);
 const attachmentId = file => String(file.attachment_Id || file.id || "");
 const fileName = file => file.File_Name__s || file.File_Name || file.file_Name || file.file_name || file.name || "Proforma";
 // Search indexing can lag behind newly linked invoices/payments. Use COQL and
@@ -173,13 +174,14 @@ export async function savePrepaymentEdit(state, bookingId, prepaymentId, values)
   if (allocations.reduce((sum, row) => sum + cents(row.Allocated_Amount), 0) > cents(amount)) throw new Error("Amount cannot be less than the amount already allocated to invoices.");
   const peers = await related(MODULES.prepayments, "Prepayment_Request", request.id);
   const others = peers.filter(row => String(row.id) !== String(payment.id) && row.Accounting_Status !== "Cancelled");
-  const full = request.Transaction_Type === "Full Payment" && !others.length;
-  const total = full ? amount : Number(request.Amount);
+  if (!peers.some(row => String(row.id) === String(payment.id)) || others.some(row => !Number.isFinite(Number(row.Amount)) || Number(row.Amount) <= 0 || (row.Currency || "EUR") !== (payment.Currency || "EUR"))) throw new Error("Could not verify all prepayment amounts and currencies.");
+  const total = others.reduce((sum, row) => sum + cents(row.Amount), cents(amount)) / 100;
   if (!Number.isFinite(total) || total <= 0 || others.reduce((sum, row) => sum + cents(row.Amount), cents(amount)) > cents(total)) throw new Error("Prepayments cannot exceed the request total. Update the request total first.");
   const existing = request.Proforma_Attached || [];
   const removals = values.removeIds || [];
   const retained = existing.filter(file => !removals.includes(attachmentId(file)));
   if (!retained.length && !values.files?.length) throw new Error("Keep or upload at least one proforma document.");
+  if (values.validateOnly) return;
   const documents = [];
   for (const item of values.files || []) {
     if (!item.uploadedId) {
@@ -194,11 +196,11 @@ export async function savePrepaymentEdit(state, bookingId, prepaymentId, values)
     throw new Error("This prepayment or request changed while saving. Close and reopen the form.");
   }
   if (String(state.selectedBookingId) !== bookingId) throw new Error("Booking changed. Close and reopen the form.");
-  const update = { id: payment.id, Amount: amount, Percent: Math.round(amount / total * 10000) / 100 };
+  const update = { id: payment.id, Amount: amount, Percent: Math.round(amount / (values.percentTotal || total) * 10000) / 100 };
   if (day !== payment.Due_Date) Object.assign(update, { Due_Date: day, When_To_Be_Paid: "Specific Date" });
   confirmed(await crmUpdateRecord(MODULES.prepayments, update, { expectedRecord: fresh.payment }));
   rememberCreatedPrepayment(state, bookingId, "payments", { ...payment, ...update });
-  if (documents.length || removals.length || (full && cents(request.Amount) !== cents(total))) {
+  if (documents.length || removals.length || (cents(request.Amount) !== cents(total))) {
     try {
       if (documents.length || existing.some(file => removals.includes(attachmentId(file)))) {
         const savedFiles = await savePrepaymentProforma(request.id, documents, "Proforma_Attached", { existing, removeIds: removals, saveState: values.proformaSaveState ||= {} });
@@ -206,7 +208,7 @@ export async function savePrepaymentEdit(state, bookingId, prepaymentId, values)
         // Retrying an amount update must not upload or attach the same files again.
         values.files = [];
       }
-      if (full && cents(request.Amount) !== cents(total)) confirmed(await crmUpdateRecord(MODULES.prepaymentRequests, { id: request.id, Amount: total }));
+      if (cents(request.Amount) !== cents(total)) confirmed(await crmUpdateRecord(MODULES.prepaymentRequests, { id: request.id, Amount: total }));
       const saved = await crmGetRecord(MODULES.prepaymentRequests, request.id);
       if (!saved?.id) throw new Error("Could not reload the request.");
       rememberCreatedPrepayment(state, bookingId, "requests", saved);
@@ -220,17 +222,23 @@ export async function openPrepaymentManagement(elements, state, prepaymentId, de
   const bookingId = String(state.selectedBookingId);
   const { payment, request } = await getBookingPrepayment(bookingId, prepaymentId);
   if (String(state.selectedBookingId) !== bookingId) return;
-  const editResources = [[MODULES.prepayments, prepaymentId], [MODULES.prepaymentRequests, request.id]];
+  const peers = deleting ? [payment] : await related(MODULES.prepayments, "Prepayment_Request", request.id);
+  if (!peers.some(row => String(row.id) === String(prepaymentId))) throw new Error("Could not verify the request prepayments.");
+  const paymentFields = deleting ? [] : (await crmGetFields(MODULES.prepayments)).filter(field => field.api_name === "Vendor_Payment" || field.lookup?.module?.api_name === "Supplier_Payments");
+  if (!deleting && !paymentFields.length) throw new Error("Could not verify the payment lookup.");
+  const locked = row => lockedPrepayment(row) || paymentFields.some(field => row[field.api_name]);
+  const editResources = [...peers.map(row => [MODULES.prepayments, row.id]), [MODULES.prepaymentRequests, request.id]];
   await recordEditLocks.beginMany(editResources);
   state.recordEditingLocksActive = true;
   const dialog = document.createElement("dialog");
   dialog.className = "booking-prepayment-details prepayment-management-dialog";
-  dialog.setAttribute("aria-label", deleting ? "Delete prepayment" : "Edit prepayment");
+  dialog.setAttribute("data-edit-resources", JSON.stringify(editResources.map(([module, id]) => module + ":" + id)));
+  dialog.setAttribute("aria-label", deleting ? "Delete prepayment" : "Edit prepayments");
   const files = request.Proforma_Attached || [];
   const documentIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16h14V8zM14 3v5h5M8 12h8M8 16h5"/></svg>';
-  dialog.innerHTML = '<form><header class="prepayment-edit-header"><div><h3>' + (deleting ? 'Delete prepayment' : 'Edit prepayment') + '</h3><p class="prepayment-edit-reference">' + escapeHtml(payment.Name || payment.id) + '</p></div><button type="button" class="prepayment-edit-close" data-dismiss aria-label="Close dialog">&times;</button></header><fieldset>' + (deleting
+  dialog.innerHTML = '<form><header class="prepayment-edit-header"><div><h3>' + (deleting ? 'Delete prepayment' : 'Edit prepayments') + '</h3><p class="prepayment-edit-reference">' + escapeHtml(deleting ? (payment.Name || payment.id) : (request.Name || request.id)) + '</p></div><button type="button" class="prepayment-edit-close" data-dismiss aria-label="Close dialog">&times;</button></header><fieldset>' + (deleting
     ? '<p>Delete this prepayment permanently? Its request and service relationships will also be removed if there are no other prepayments in the request. Prepayments linked to invoices or payments cannot be deleted.</p>'
-    : '<div class="prepayment-edit-grid"><label class="field"><span>Amount (' + escapeHtml(payment.Currency || 'EUR') + ')</span><input name="amount" type="number" min="0.01" step="0.01" required></label><label class="field"><span>Due date</span><input name="dueDate" type="date" required></label></div><section class="prepayment-edit-documents" aria-label="Proforma documents"><h4>Proforma documents</h4><p class="prepayment-edit-hint">Shared by all prepayments in this request. Uncheck a document to remove it when saving.</p><div class="prepayment-edit-files">' + files.map((file, index) => '<label class="prepayment-edit-file"><input type="checkbox" data-existing-file="' + index + '" checked' + (!attachmentId(file) ? ' disabled' : '') + '>' + documentIcon + '<span class="prepayment-edit-file-info"><span class="prepayment-edit-file-name">' + escapeHtml(fileName(file)) + '</span><span class="prepayment-file-keep">Keep document</span><span class="prepayment-file-remove">Will be removed on save</span></span></label>').join('') + '</div><label class="prepayment-edit-upload"><input name="proforma" type="file" multiple aria-label="Add proforma documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4M5 15v5h14v-5"/></svg><span><strong>Add documents</strong><small>Choose one or more files</small></span><span class="prepayment-upload-browse" aria-hidden="true">Browse files</span></label><ul class="prepayment-edit-selected" data-selected-files aria-live="polite" hidden></ul></section>') + '</fieldset><p data-feedback role="status"></p><footer><button type="button" class="button tertiary" data-cancel>Cancel</button><button type="submit" class="button prepayment-edit-submit">' + (deleting ? 'Delete prepayment' : 'Save changes') + '</button></footer></form>';
+    : '<section data-request-payments><p class="prepayment-edit-hint prepayment-plan-hint">Edit pending prepayments. Paid amounts stay locked; cancelled payments are excluded from the total.</p>' + peers.map((row, index) => '<section class="prepayment-edit-instalment"><div class="prepayment-instalment-heading"><strong>' + escapeHtml(row.Name || row.id) + '</strong><span class="prepayment-edit-badge ' + (row.Accounting_Status === 'Cancelled' ? 'is-cancelled' : locked(row) ? 'is-paid' : 'is-pending') + '">' + escapeHtml(row.Accounting_Status || 'Pending') + '</span><span class="prepayment-edit-badge ' + (locked(row) ? 'is-locked' : 'is-editable') + '">' + (locked(row) ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Locked' : 'Editable') + '</span></div><div class="prepayment-edit-grid"><label class="field"><span>Amount (' + escapeHtml(row.Currency || 'EUR') + ')</span><input name="amount' + index + '" type="number" min="0.01" step="0.01" value="' + escapeHtml(String(row.Amount ?? '')) + '" required' + (locked(row) ? ' readonly' : '') + '></label><label class="field"><span>Due date</span><input name="dueDate' + index + '" type="date" value="' + escapeHtml(row.Due_Date || '') + '"' + (locked(row) ? ' readonly' : ' required') + '></label></div></section>').join('') + '<p class="prepayment-edit-total">Request total: <strong data-request-total aria-live="polite"></strong></p></section><section class="prepayment-edit-documents" aria-label="Proforma documents"><h4>Proforma documents</h4><p class="prepayment-edit-hint">Shared by all prepayments in this request. Uncheck a document to remove it when saving.</p><div class="prepayment-edit-files">' + files.map((file, index) => '<label class="prepayment-edit-file"><input type="checkbox" data-existing-file="' + index + '" checked' + (!attachmentId(file) ? ' disabled' : '') + '>' + documentIcon + '<span class="prepayment-edit-file-info"><span class="prepayment-edit-file-name">' + escapeHtml(fileName(file)) + '</span><span class="prepayment-file-keep">Keep document</span><span class="prepayment-file-remove">Will be removed on save</span></span></label>').join('') + '</div><label class="prepayment-edit-upload"><input name="proforma" type="file" multiple aria-label="Add proforma documents"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4M5 15v5h14v-5"/></svg><span><strong>Add documents</strong><small>Choose one or more files</small></span><span class="prepayment-upload-browse" aria-hidden="true">Browse files</span></label><ul class="prepayment-edit-selected" data-selected-files aria-live="polite" hidden></ul></section>') + '</fieldset><p data-feedback role="status"></p><footer><button type="button" class="button tertiary" data-cancel>Cancel</button><button type="submit" class="button prepayment-edit-submit">' + (deleting ? 'Delete prepayment' : 'Save changes') + '</button></footer></form>';
   const form = dialog.querySelector('form'), feedback = dialog.querySelector('[data-feedback]');
   const submit = form.querySelector('[type="submit"]'), fieldset = form.querySelector('fieldset');
   const previousFocus = document.activeElement;
@@ -242,8 +250,12 @@ export async function openPrepaymentManagement(elements, state, prepaymentId, de
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   dialog.addEventListener('close', () => { void recordEditLocks.releaseMany(editResources); dialog.remove(); previousFocus?.focus(); }, { once: true });
   if (!deleting) {
-    form.elements.namedItem('amount').value = payment.Amount ?? '';
-    form.elements.namedItem('dueDate').value = payment.Due_Date || '';
+    const updateTotal = () => {
+      const total = peers.reduce((sum, row, index) => row.Accounting_Status === 'Cancelled' ? sum : sum + cents(form.elements.namedItem('amount' + index).value), 0);
+      dialog.querySelector('[data-request-total]').textContent = Number.isFinite(total) ? (total / 100).toFixed(2) + ' ' + (payment.Currency || 'EUR') : '?';
+    };
+    dialog.querySelector('[data-request-payments]').addEventListener('input', updateTotal);
+    updateTotal();
     const picker = form.elements.namedItem('proforma');
     const selected = dialog.querySelector('[data-selected-files]');
     const dropzone = dialog.querySelector('.prepayment-edit-upload');
@@ -288,10 +300,20 @@ export async function openPrepaymentManagement(elements, state, prepaymentId, de
           if (plan.cleaned) cache.requests = cache.requests.filter(row => String(row.id) !== plan.requestId);
         }
       } else {
-        values.amount = form.elements.namedItem('amount').value;
-        values.dueDate = form.elements.namedItem('dueDate').value;
+        const currentPeers = await related(MODULES.prepayments, "Prepayment_Request", request.id);
+        if (currentPeers.length !== peers.length || peers.some(row => !currentPeers.some(fresh => String(fresh.id) === String(row.id) && fresh.Modified_Time === row.Modified_Time))) throw new Error('Prepayments changed. Close and reopen the editor.');
+        const edits = peers.flatMap((row, index) => locked(row) ? [] : [{ row, amount: form.elements.namedItem('amount' + index).value, dueDate: form.elements.namedItem('dueDate' + index).value }]);
+        for (const edit of edits) {
+          await recordEditLocks.check(MODULES.prepayments, edit.row.id);
+          await savePrepaymentEdit(state, bookingId, String(edit.row.id), { ...edit, files: [], modifiedTime: edit.row.Modified_Time, requestModifiedTime: request.Modified_Time, validateOnly: true });
+        }
         values.removeIds = Array.from(dialog.querySelectorAll('[data-existing-file]')).filter(input => !input.checked).map(input => attachmentId(files[Number(input.dataset.existingFile)]));
-        await savePrepaymentEdit(state, bookingId, prepaymentId, values);
+        const finalTotal = peers.reduce((sum, row) => row.Accounting_Status === 'Cancelled' ? sum : sum + cents(edits.find(edit => String(edit.row.id) === String(row.id))?.amount ?? row.Amount), 0) / 100;
+        for (const [index, edit] of edits.entries()) {
+          const fresh = await getBookingPrepayment(bookingId, String(edit.row.id));
+          await savePrepaymentEdit(state, bookingId, String(edit.row.id), { ...values, percentTotal: finalTotal, amount: edit.amount, dueDate: edit.dueDate, modifiedTime: edit.row.Modified_Time, requestModifiedTime: fresh.request.Modified_Time,
+            files: index === edits.length - 1 ? values.files : [], removeIds: index === edits.length - 1 ? values.removeIds : [] });
+        }
       }
       busy = false; dialog.close();
       await ensurePrepaymentsLoaded(elements, state, true);
@@ -300,6 +322,7 @@ export async function openPrepaymentManagement(elements, state, prepaymentId, de
     } catch (error) {
       feedback.textContent = (plan.deleted ? 'Prepayment deleted; relationship cleanup is incomplete. Retry to finish. ' : '') + error.message;
       if (plan.deleted) submit.textContent = 'Retry cleanup';
+      if (!deleting) { submit.hidden = true; feedback.textContent += ' Close and reopen to review saved amounts before continuing.'; }
     } finally {
       if (String(state.selectedBookingId) === bookingId && plan.serviceStatuses) {
         for (const service of [...(state.services || []), ...(state.filteredServices || []), state.selectedService]) {

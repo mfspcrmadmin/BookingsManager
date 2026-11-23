@@ -1,4 +1,4 @@
-﻿const assert = require('node:assert/strict');
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const { test } = require('node:test');
@@ -10,13 +10,13 @@ function extract(name) {
   return source.slice(start, source.indexOf('\n}', start) + 2);
 }
 function setup() {
-  const booking = { id: 'one', Ezus_Project_ID: 'ezus' };
-  const loads = [], calls = [], errors = [], travelerLoads = [];
+  const booking = { id: 'one', Ezus_Project_ID: '11111111-2222-4333-8444-555555555555' };
+  const loads = [], calls = [], errors = [], travelerLoads = [], notices = [], progressUpdates = [], progressCallbacks = [];
   let finish;
   const sync = new Promise(resolve => { finish = resolve; });
   const state = { ...identity('Administrator'), selectedBookingId: 'one', selectedBooking: booking, bookings: [booking], bookingIndex: {} };
-  const context = vm.createContext({ bookingTasks: { hasPendingChanges: () => false }, bookingDocuments: { reset() {}, sync() {}, async ensure() {} }, state, elements: {}, MODULES: { bookings: 'Deals' },
-    crmExecuteFunction: async (name, args) => { calls.push({ name, args }); return sync; },
+  const context = vm.createContext({ bookingTasks: { hasPendingChanges: () => false }, state, elements: {}, MODULES: { bookings: 'Deals' },
+    crmExecuteFunction: async (name, args, options) => { calls.push({ name, args }); progressCallbacks.push(options?.onProgress); return sync; },
     crmGetRecord: async () => ({ ...booking, Deal_Name: 'Updated' }),
     extractFunctionPayload: value => value, getFunctionPayloadErrorDetails: value => value?.error || null,
     buildFunctionPayloadError: message => new Error(message),
@@ -24,7 +24,7 @@ function setup() {
     loadBookingWorkspace: async (id, options) => { loads.push({ id, options }); state.selectedBooking = { ...booking, Deal_Name: 'Updated' }; state.services = [{ id: 'new-service' }]; if (options.refreshTravelers) await context.ensureBookingTravelersLoaded(true); },
     ensureBookingTravelersLoaded: async force => { travelerLoads.push(force); state.travelers = [{ id: 'new-pax' }]; },
     renderBookingWorkspace() {}, renderBookingSummary() {},
-    renderBookingBrowserPanel() {}, setButtonsDisabled() {}, setNotice() {}, clearLoading() {},
+    renderBookingBrowserPanel() {}, setButtonsDisabled() {}, setNotice: (_, message, options) => { notices.push(message); if (options?.progress) progressUpdates.push(options.progress); }, clearLoading() {},
     setError: (_, error) => { if (error) errors.push(error); }
   });
   loadPermissions(context);
@@ -32,13 +32,24 @@ function setup() {
   const guardStart = source.indexOf('function canLeaveBookingWorkspace()');
   vm.runInContext(source.slice(guardStart, source.indexOf('\nfunction setSummaryView', guardStart)), context);
   for (const name of ['refreshSelectedBookingAfterSync', 'onBookingBrowserSync', 'onSyncEzusClick', 'onRunAdminEzusSync', 'onSyncContactToEzus']) vm.runInContext(extract(name), context);
-  return { context, state, loads, calls, errors, travelerLoads, finish, booking };
+  return { context, state, loads, calls, errors, travelerLoads, notices, progressUpdates, progressCallbacks, finish, booking };
 }
 const actions = {
   queue: f => f.context.onBookingBrowserSync(f.booking),
   booking: f => f.context.onSyncEzusClick(),
   admin: f => f.context.onRunAdminEzusSync('services', 'Services')
 };
+
+test('legacy CRM links and MFSP references never start Ezus sync', async () => {
+  for (const action of Object.values(actions)) {
+    for (const value of ['https://crm.zoho.eu/crm/org20093299576/tab/Potentials/123', 'MFSP2601097', 'https://crm.zoho.eu/crm/org20093299576/tab/Potentials/null']) {
+      const f = setup();
+      f.booking.Ezus_Project_ID = value;
+      await action(f);
+      assert.equal(f.calls.length, 0);
+    }
+  }
+});
 test('queue, full and selective sync share one booking lock', async () => {
   for (const first of Object.values(actions)) {
     const f = setup();
@@ -67,15 +78,14 @@ test('unconfirmed and partial responses cannot trigger a successful refresh', as
     }
   }
 });
-test('unsaved notes, status, email and document edits prevent starting sync', async () => {
-  for (const kind of ['notes', 'status', 'email', 'document', 'saving']) {
+test('unsaved notes, status and email edits prevent starting sync', async () => {
+  for (const kind of ['notes', 'status', 'email', 'saving']) {
     for (const run of Object.values(actions)) {
       const f = setup();
       f.state.selectedService = { Service_Notes: 'Saved', Status_EZUS: 'Unassigned' };
       if (kind === 'notes') f.context.elements.fieldServiceNotes = { value: 'Unsaved' };
       if (kind === 'status') f.state.serviceStatusDraftValue = 'Confirmed';
       if (kind === 'email') f.state.draftEditorOpen = true;
-      if (kind === 'document') f.context.bookingDocuments.hasPendingChanges = () => true;
       if (kind === 'saving') f.state.serviceStatusSaving = true;
       await run(f);
       assert.equal(f.calls.length, 0);
@@ -120,6 +130,7 @@ for (const [name, run] of Object.entries(actions)) {
     assert.equal(f.loads.length, 1);
     assert.equal(f.loads[0].id, 'one');
     assert.equal(f.loads[0].options.preserveSelection, true);
+    assert.equal(f.loads[0].options.parallelRelatedReads, true);
     assert.equal(f.state.selectedBooking.Deal_Name, 'Updated');
     assert.equal(f.state.services[0].id, 'new-service');
     assert.equal(f.state.bookings[0].Deal_Name, 'Updated');
@@ -191,7 +202,10 @@ test('full workspace refresh fetches passengers even when Services is the active
   f.context.bookingTasks = { reset() {}, async ensure() {} };
   f.context.automaticNotifications = { reset() {}, async ensure() {} };
   f.context.createSelectionSnapshot = () => ({});
-  for (const name of ['showLoading', 'resetServiceFilters', 'resetTravelersState', 'indexSteps', 'restoreSelectionSnapshot', 'ensureDeskTicketLoaded', 'applyServiceFilter', 'renderSelectionPanel', 'renderEmailsPanel', 'renderTravelersWorkspace', 'renderPaymentsWorkspace']) f.context[name] = () => {};
+  for (const name of ['showLoading', 'resetServiceFilters', 'resetTravelersState', 'indexSteps', 'restoreSelectionSnapshot', 'ensureDeskTicketLoaded', 'applyServiceFilter', 'renderSelectionPanel', 'renderEmailsPanel', 'renderTravelersWorkspace', 'renderPaymentsWorkspace', 'ensureActiveCreatorReports']) f.context[name] = () => {};
+  let loadingStarts = 0, loadingEnds = 0;
+  f.context.showLoading = () => loadingStarts++;
+  f.context.clearLoading = () => loadingEnds++;
   vm.runInContext(extract('loadBookingWorkspace'), f.context);
   const pending = f.context.onSyncEzusClick();
   f.finish({ success: true });
@@ -201,6 +215,8 @@ test('full workspace refresh fetches passengers even when Services is the active
   assert.deepEqual(f.travelerLoads, [true]);
   assert.equal(f.state.travelers[0].id, 'new-pax');
   assert.equal(f.state.selectedBooking.Deal_Name, 'Updated');
+  assert.equal(loadingStarts, 0, 'workspace refresh must not replace the synchronization progress');
+  assert.equal(loadingEnds, 1, 'only the outer sync flow closes its progress dialog');
 });
 
 test('passenger refresh errors propagate instead of announcing a successful admin refresh', async () => {
@@ -210,4 +226,43 @@ test('passenger refresh errors propagate instead of announcing a successful admi
   f.finish({ success: true });
   await pending;
   assert.match(f.errors[0], /Passengers unavailable/);
+});
+
+test('audit persistence warnings remain visible after successful queue, full and selective sync', async () => {
+  for (const action of [...Object.values(actions), f => f.context.onSyncEzusClick({ fromCreateDraft: true })]) {
+    const f = setup();
+    const pending = action(f);
+    f.finish({ success: true, activity_log_warning: 'Synchronization completed, but the Activity Log could not be created.' });
+    await pending;
+    assert.deepEqual(f.errors, []);
+    assert.match(f.notices.at(-1), /Activity Log could not be created/);
+  }
+});
+
+test('sync progress completes only after the booking refresh in queue, full and selective flows', async () => {
+  for (const action of Object.values(actions)) {
+    const f = setup(); let release;
+    f.context.loadBookingWorkspace = () => new Promise(resolve => { release = resolve; });
+    const task = action(f);
+    assert.equal(typeof f.progressCallbacks[0], 'function');
+    f.progressCallbacks[0]({ completed: 5, total: 6, phase: 'refresh', message: 'Refreshing booking data',
+      steps: [{ id: 'refresh', label: 'Refresh booking', state: 'current' }] });
+    f.finish({ success: true });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof release, 'function');
+    assert.equal(f.progressUpdates.at(-1).completed, 5);
+    release(); await task;
+    assert.equal(f.progressUpdates.at(-1).completed, 6);
+    assert.equal(f.progressUpdates.at(-1).phase, 'done');
+  }
+});
+
+test('a failed refresh never displays completed sync progress', async () => {
+  const f = setup();
+  f.context.loadBookingWorkspace = async () => { throw Error('Refresh failed'); };
+  const task = f.context.onSyncEzusClick();
+  f.progressCallbacks[0]({ completed: 5, total: 6, phase: 'refresh', message: 'Refreshing booking data', steps: [] });
+  f.finish({ success: true }); await task;
+  assert.equal(f.progressUpdates.at(-1).completed, 5);
+  assert.ok(f.errors.some(message => /Refresh failed/.test(message)));
 });

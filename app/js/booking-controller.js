@@ -1,3 +1,6 @@
+import { simplifyErrorMessage } from "./app-feedback.js";
+import { ensureActiveCreatorReports } from "./creator-booking-reports.js";
+import { initializePaymentTableSorting } from "./payment-table-sorting.js";
 import { openWorkdriveFolderDialog } from "./workdrive-folder-dialog.js";
 import { createAutomaticNotificationsController, loadBookingCommunications, excludeAutomaticMail } from "./automatic-notifications.js";
 import { resolveWidgetRelationship, getWidgetPermissions } from "./widget-permissions.js";
@@ -10,15 +13,13 @@ import { openCardPurchaseManagement, openCardPurchaseDeletion } from "./card-pur
 import { createBookingTasksController } from "./booking-tasks.js";
 import { confirmRegeneration } from "./interface-system.js";
 import { invalidateQueueTasks } from "./booking-queue-tasks.js";
-import { createBookingDocumentsController } from "./booking-documents.js";
-import { canManageDocuments } from "./documents-api.js";
 import { openBookingCommunicationEditor } from "./booking-communication.js";
 import { createReviewNotesNavigation, parsePrepaymentTarget, parseBookingTarget } from "./review-notes-navigation.js";
 import { crmExecuteFunction, crmGetAllRecords, crmGetFields, crmGetRecord, crmSearchRecord, crmUpdateRecord } from "./api.js";
 import { startDraftLoading, stopDraftLoading } from "./draft-loading.js";
 import { validateCreateInEzusAgency, isCreateEzusTransition } from "./blueprint-contact-agency.js";
 import { loadBookingWithEzusProject, confirmCreatedEzusProject } from "./ezus-project-refresh.js";
-import { beginEzusSync, endEzusSync, assertEzusSyncConfirmed, assertEzusSyncEditsSaved } from "./ezus-sync-guard.js";
+import { beginEzusSync, endEzusSync, assertEzusSyncConfirmed, assertEzusSyncEditsSaved, createEzusSyncProgress } from "./ezus-sync-guard.js";
 import { openSupplierContactEmails, mergeContactEmails } from "./supplier-contact-emails.js";
 import { openCreateEzusDialog, saveEzusBookingDetails, EZUS_BOOKING_FIELDS } from "./create-ezus-dialog.js";
 import { initializeBookingTags } from "./booking-tags.js";
@@ -145,6 +146,7 @@ const MANUAL_BOOKING_STAGE_OPTIONS = [
   "FID In Review",
   "Review Done",
   "On Tour",
+  "24h Review",
   "Trip Accounting Closure",
   "Cancelled",
   "Cancelled W/Charges",
@@ -162,62 +164,14 @@ const bookingTasks = createBookingTasksController(elements, state, {
     renderBookingBrowserPanel();
   }
 });
-const studioChangedBookings = new Set();
-let studioRefreshSequence = 0;
-const bookingDocuments = createBookingDocumentsController(elements, state, {
-  onCRMUpdated: update => {
-    studioRefreshSequence++;
-    studioChangedBookings.add(String(update.booking_id));
-    if (update.raw && update.module === 'Deals') {
-      const index = state.bookings.findIndex(item => String(item.id) === String(update.raw.id));
-      if (index >= 0) state.bookings[index] = update.raw;
-      cacheBookingLookup(state, update.raw);
-    }
-    if (String(state.selectedBookingId) !== String(update.booking_id) || !update.raw) return;
-    const selection = createSelectionSnapshot();
-    if (update.module === 'Deals') state.selectedBooking = update.raw;
-    if (update.module === 'Booking_Steps') state.steps = state.steps.map(item => String(item.id) === String(update.raw.id) ? update.raw : item);
-    if (update.module === 'Booking_Services') state.services = state.services.map(item => String(item.id) === String(update.raw.id) ? update.raw : item);
-    indexSteps(state, state.steps);
-    restoreSelectionSnapshot(selection);
-    applyServiceFilter();
-    renderBookingSummary(elements, state);
-    renderBookingBrowserPanel();
-  },
-  onClose: () => { refreshWorkspaceAfterStudio(); }
-});
-
-async function refreshWorkspaceAfterStudio() {
-  const bookingId = String(state.selectedBookingId || '');
-  if (!studioChangedBookings.has(bookingId)) return;
-  const requestId = state.bookingWorkspaceRequestId;
-  const refreshId = ++studioRefreshSequence;
-  const isCurrent = () => String(state.selectedBookingId) === bookingId && state.bookingWorkspaceRequestId === requestId && studioRefreshSequence === refreshId;
-  try {
-    const [booking, services, steps] = await Promise.all([crmGetRecord(MODULES.bookings, bookingId), loadBookingServicesForBooking(bookingId), loadBookingStepsForBooking(bookingId)]);
-    if (!isCurrent()) return;
-    if (!booking || String(booking.id) !== bookingId) throw new Error('Booking data could not be loaded.');
-    const selection = createSelectionSnapshot();
-    state.selectedBooking = booking;
-    state.services = services.sort((a,b) => String(a.Service_Date || '').localeCompare(String(b.Service_Date || '')) || String(a.Name || '').localeCompare(String(b.Name || '')));
-    state.steps = steps.sort((a,b) => String(a.Start_Date_Time || '').localeCompare(String(b.Start_Date_Time || '')) || String(a.Name || '').localeCompare(String(b.Name || '')));
-    indexSteps(state, steps); restoreSelectionSnapshot(selection); applyServiceFilter();
-    cacheBookingLookup(state, booking);
-    const index = state.bookings.findIndex(item => String(item.id) === bookingId);
-    if (index >= 0) state.bookings[index] = booking;
-    renderBookingWorkspace(elements, state); renderBookingSummary(elements, state); renderBookingBrowserPanel();
-    studioChangedBookings.delete(bookingId);
-  } catch (error) {
-    if (isCurrent()) setError(elements, 'CRM may be updated, but the workspace could not refresh. Refresh the booking before continuing. ' + error.message);
-  }
-}
 const operationRecovery = createWorkflowRecovery({
   host: elements.operationRecovery,
-  getContext: () => ({ bookingId: String(state.selectedBookingId || ""), workspaceId: state.bookingWorkspaceRequestId }),
-  execute: args => crmExecuteFunction("widget_workflowrecovery", args),
+  getContext: () => ({ bookingId: String(state.selectedBookingId || ""), workspaceId: state.bookingWorkspaceRequestId,
+    bookingReference: state.selectedBooking?.MFSP_Reference || "" }),
+  execute: (args, options) => crmExecuteFunction("widget_workflowrecovery", args, options),
   beforeResume: bookingId => {
     if (!canLeaveBookingWorkspace()) throw new Error("Save or cancel your pending changes before resuming this operation.");
-    assertEzusSyncEditsSaved(state, elements, bookingId, bookingDocuments);
+    assertEzusSyncEditsSaved(state, elements, bookingId);
   },
   refresh: bookingId => String(state.selectedBookingId) === bookingId
     ? loadBookingWorkspace(bookingId, { preserveSelection: true, protectPendingEdits: true, throwOnError: true, refreshTravelers: true }) : false,
@@ -227,6 +181,7 @@ const AXUS_ITINERARY_SYNC_ATTEMPTS = 20;
 const AXUS_ITINERARY_SYNC_INTERVAL_MS = 1500;
 
 function bindEvents() {
+  elements.quickAccessWorkdriveCreate?.addEventListener("click", openBookingWorkdriveCreation);
   initializePrepayments(elements, state, function () {
     state.activePaymentTab = "prepayments";
     switchTab("payments");
@@ -299,8 +254,8 @@ function bindEvents() {
     switchTab("emails");
   });
   if (elements.tabTasks) elements.tabTasks.addEventListener("click", function () { switchTab("tasks"); });
-  if (elements.tabDocuments) elements.tabDocuments.addEventListener("click", function () { switchTab("documents"); });
   if (elements.tabPayments) {
+    initializePaymentTableSorting(elements, state);
     elements.tabPayments.addEventListener("click", function () {
       switchTab("payments");
     });
@@ -884,8 +839,8 @@ function getWorkspaceExternalLinkUrl(linkKey) {
     "Ezus_Project_ID"
   ]);
   const workdriveFolderId = getBookingLinkFieldValue(booking, [
-    "Booking Workdrive Folder ID",
     "Booking_Workdrive_Folder_ID",
+    "Booking Workdrive Folder ID",
     "Booking_WorkDrive_Folder_ID",
     "BookingWorkdriveFolderID",
     "Workdrive_Folder_ID"
@@ -945,6 +900,11 @@ function openWorkspaceExternalLink(linkKey) {
 
   const url = getWorkspaceExternalLinkUrl(linkKey);
 
+  if (linkKey === "workdrive" && (!url || /\/folder\/-$/.test(url))) {
+    openBookingWorkdriveCreation();
+    return;
+  }
+
   if (!url) {
     setError(elements, "This booking does not have the data needed for that quick access link.");
     return;
@@ -953,7 +913,26 @@ function openWorkspaceExternalLink(linkKey) {
   openExternalWindow(url, "The external system could not be opened. Please allow pop-ups for this page.");
 }
 
+function openBookingWorkdriveCreation() {
+  const bookingId = String(state.selectedBookingId || "");
+  if (!bookingId || !state.selectedBooking) return;
+  openWorkdriveFolderDialog({
+    bookingId,
+    isCurrent: () => String(state.selectedBookingId) === bookingId,
+    autoCreate: true,
+    onCreated: booking => {
+      if (String(state.selectedBookingId) !== bookingId) return;
+      const folderId = booking.Booking_Workdrive_Folder_ID;
+      state.selectedBooking.Booking_Workdrive_Folder_ID = folderId;
+      for (const item of state.bookings || []) if (String(item.id) === bookingId) item.Booking_Workdrive_Folder_ID = folderId;
+      renderBookingSummary(elements, state);
+      renderBookingWorkspace(elements, state);
+    }
+  });
+}
+
 function clearActiveBookingWorkspace() {
+  globalThis.dispatchEvent?.(new CustomEvent("record-edit-lock-clear"));
   if (state.recordEditingLocksActive) void recordEditLocks.releaseAll();
   state.recordEditingLocksActive = false;
   state.serviceEditLeaseId = "";
@@ -981,7 +960,6 @@ function clearActiveBookingWorkspace() {
   state.selectedBooking = null;
   automaticNotifications.reset();
   bookingTasks.reset();
-  bookingDocuments.reset();
   state.deskTicket = null;
   state.deskTicketLoading = false;
   state.deskTicketError = "";
@@ -1021,7 +999,7 @@ function canLeaveBookingWorkspace() {
   if (!state.selectedBookingId) return true;
   try {
     if (bookingTasks.hasPendingChanges?.()) throw new Error("Task edits are pending.");
-    assertEzusSyncEditsSaved(state, elements, state.selectedBookingId, bookingDocuments);
+    assertEzusSyncEditsSaved(state, elements, state.selectedBookingId);
     return true;
   } catch (_) {
     if (state.selectedBooking) elements.bookingSearch.value = buildBookingLabel(state.selectedBooking);
@@ -1906,7 +1884,6 @@ async function hydrateBookingBrowserOwners() {
     state.currentUserRelationshipUserId = currentUserRelationship ? String(currentUserRelationship.User_ID) : "";
     state.currentUserIsAdministrator = getWidgetPermissions(state).adminActions;
     state.currentUserRelationshipProfile = currentUserRelationship ? getUserRelationshipProfile(currentUserRelationship) : "";
-    bookingDocuments.sync();
     if (!state.bookingBrowserPendingOwnerId) {
       state.bookingBrowserPendingOwnerId = resolveCurrentUserOwnerValueFromOptions(ownerOptions);
     }
@@ -1938,7 +1915,6 @@ async function hydrateBookingBrowserOwners() {
     state.currentUserIsAdministrator = false;
     state.currentUserRelationshipProfile = "";
     state.bookingTagRelationships = [];
-    bookingDocuments.sync();
     state.bookingBrowserOwnerDebug = {
       source: "User_Relationships",
       error: error && error.message ? error.message : String(error)
@@ -2397,6 +2373,7 @@ async function openInlineCommunicationEditor(field) {
   if (!record || state.draftEditorSaving) return;
   try { await recordEditLocks.begin("Communications", record.communication_id); state.recordEditingLocksActive = true; }
   catch (error) { setError(elements, error.message); return; }
+  elements.mailViewerContent?.setAttribute?.("data-edit-resource", "Communications:" + record.communication_id);
   state.communicationInlineEdit = field;
   if (field === "to" || field === "cc") {
     state.communicationInlineEmails[field] = splitCommunicationEmails(getCommunicationEditorFields(record)["email_" + field]);
@@ -2491,6 +2468,7 @@ async function openCommunicationContentEditor() {
   if (!record || state.draftEditorSaving) return;
   try { await recordEditLocks.begin("Communications", record.communication_id); state.recordEditingLocksActive = true; }
   catch (error) { setError(elements, error.message); return; }
+  elements.mailContentEditModal?.setAttribute?.("data-edit-resource", "Communications:" + record.communication_id);
   elements.mailContentEditError.hidden = true;
   elements.mailContentEditVisual.innerHTML = getCommunicationEditorFields(record).email_content || "<p></p>";
   state.communicationContentContextOpen = true;
@@ -2779,6 +2757,7 @@ async function onEditCommunicationClick() {
       return;
     }
   } catch (error) { setError(elements, error.message); return; }
+  elements.mailViewerContent?.setAttribute?.("data-edit-resource", "Communications:" + record.communication_id);
   const recovery = state.communicationEditRecoveries?.[record?.communication_id];
   state.draftEditorFields = recovery ? { ...recovery.fields } : getCommunicationEditorFields(record);
   state.draftEditorMode = "visual";
@@ -3705,22 +3684,23 @@ async function onBookingBrowserSync(booking) {
   const bookingId = String(booking && booking.id || "").trim();
   const ezusProjectRef = String(booking && booking.Ezus_Project_ID || "").trim();
   const syncingBookingIds = state.syncingEzusBookingIds || (state.syncingEzusBookingIds = {});
-  if (!bookingId || !ezusProjectRef || syncingBookingIds[bookingId]) {
-    if (!ezusProjectRef) setError(elements, "This booking does not have Ezus_Project_ID, so the sync cannot start.");
+  if (!bookingId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(ezusProjectRef) || syncingBookingIds[bookingId]) {
+    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(ezusProjectRef).trim())) setError(elements, "This booking does not have Ezus_Project_ID, so the sync cannot start.");
     return;
   }
 
   try {
-    if (!beginEzusSync(state, elements, bookingId, bookingDocuments)) return;
+    if (!beginEzusSync(state, elements, bookingId)) return;
   } catch (error) { setError(elements, error.message); return; }
   setError(elements, "");
   renderBookingBrowserPanel();
+  const syncProgress = createEzusSyncProgress(progress => setNotice(elements, progress.message, { loading: true, progress }));
 
   try {
     const response = await crmExecuteFunction("syncprojectfromezus", {
       bookingId: bookingId,
       args: JSON.stringify({ sync: { syncActionUserEmail: state.currentUserEmail || "" } })
-    });
+    }, { onProgress: syncProgress });
     const payload = extractFunctionPayload(response);
     const errorDetails = getFunctionPayloadErrorDetails(payload);
     if (errorDetails) throw buildFunctionPayloadError(errorDetails);
@@ -3733,12 +3713,14 @@ async function onBookingBrowserSync(booking) {
       cacheBookingLookup(state, refreshedBooking);
     }
     await refreshSelectedBookingAfterSync(bookingId);
-    setNotice(elements, payload && payload.message || "Ezus sync launched.");
+    syncProgress.complete();
+    setNotice(elements, payload?.activity_log_warning || payload?.message || "Ezus sync launched.");
   } catch (error) {
     setError(elements, error && error.message ? error.message : "Could not run the Ezus sync function from this widget.");
   } finally {
     endEzusSync(state, bookingId);
     if (String(state.selectedBookingId) === String(bookingId)) elements.operationRecovery?.dispatchEvent(new CustomEvent("booking-recovery-refresh"));
+    clearLoading(elements, state);
     renderBookingBrowserPanel();
   }
 }
@@ -3761,7 +3743,6 @@ function resolveBookingSearchCriteriaField(searchField, availableFieldApiNames) 
 }
 
 async function switchTab(tabName) {
-  if (tabName === "documents" && !canManageDocuments(state)) return;
   const returningFromAutomatic = state.activeTab === "automatic" && tabName === "emails";
   state.activeTab = tabName;
   renderActiveTab(elements, state);
@@ -3770,7 +3751,6 @@ async function switchTab(tabName) {
     await automaticNotifications.ensure();
   }
   if (tabName === "tasks") await bookingTasks.ensure();
-  if (tabName === "documents") await bookingDocuments.ensure();
 
   if (tabName === "communication" || tabName === "booking") {
     renderBookingSummary(elements, state);
@@ -3789,11 +3769,10 @@ async function switchTab(tabName) {
 
   if (tabName === "payments") {
     renderPaymentsWorkspace(elements, state);
-    if (["cardPurchases", "prepayments"].includes(state.activePaymentTab)) {
-      await setPaymentTab(elements, state, state.activePaymentTab);
-    }
+    await setPaymentTab(elements, state, state.activePaymentTab || "travelers");
   }
 
+  await ensureActiveCreatorReports(elements, state);
   renderBookingWorkspace(elements, state);
 }
 
@@ -4743,7 +4722,7 @@ async function loadBookingWorkspace(bookingId, options) {
     renderBookingBrowserPanel();
   }
   const requestId = state.bookingWorkspaceRequestId = (state.bookingWorkspaceRequestId || 0) + 1;
-  showLoading(elements, state, "");
+  if (!settings.preserveLoading) showLoading(elements, state, "");
   state.bookingBlueprint = null;
   state.bookingBlueprintLoading = true;
   state.bookingBlueprintError = "";
@@ -4766,7 +4745,12 @@ async function loadBookingWorkspace(bookingId, options) {
     const bookingRecord = settings.waitForEzusProject
       ? await loadBookingWithEzusProject(bookingId, () => state.bookingWorkspaceRequestId === requestId, undefined, settings.ezusReferencePrefix)
       : await crmGetRecord(MODULES.bookings, bookingId);
-    const services = (await loadBookingServicesForBooking(bookingId)).sort(function (left, right) {
+    // Opt in only for the post-sync refresh. Both reads are independent;
+    // publish neither result until both have succeeded and the request is current.
+    const [serviceRecords, stepRecords] = settings.parallelRelatedReads
+      ? await Promise.all([loadBookingServicesForBooking(bookingId), loadBookingStepsForBooking(bookingId)])
+      : [await loadBookingServicesForBooking(bookingId), await loadBookingStepsForBooking(bookingId)];
+    const services = serviceRecords.sort(function (left, right) {
       const leftDate = left.Service_Date || "";
       const rightDate = right.Service_Date || "";
 
@@ -4776,7 +4760,7 @@ async function loadBookingWorkspace(bookingId, options) {
 
       return leftDate.localeCompare(rightDate);
     });
-    const steps = (await loadBookingStepsForBooking(bookingId)).sort(function (left, right) {
+    const steps = stepRecords.sort(function (left, right) {
       const leftDate = left.Start_Date_Time || "";
       const rightDate = right.Start_Date_Time || "";
 
@@ -4789,12 +4773,10 @@ async function loadBookingWorkspace(bookingId, options) {
 
     const blueprintResult = await bookingBlueprintPromise;
     if (state.bookingWorkspaceRequestId !== requestId) return;
-    if (settings.protectPendingEdits) assertEzusSyncEditsSaved(state, elements, bookingId, bookingDocuments);
+    if (settings.protectPendingEdits) assertEzusSyncEditsSaved(state, elements, bookingId);
     state.selectedBookingId = bookingId;
     automaticNotifications.reset();
   bookingTasks.reset();
-    bookingDocuments.reset();
-    bookingDocuments.sync();
     state.prepaymentsData = null;
     state.selectedBooking = bookingRecord;
     state.cardPurchases = [];
@@ -4858,6 +4840,7 @@ async function loadBookingWorkspace(bookingId, options) {
     renderTravelersWorkspace();
     renderBookingBrowserPanel();
     renderPaymentsWorkspace(elements, state);
+    void ensureActiveCreatorReports(elements, state);
 
     if (settings.refreshTravelers || state.summaryView === "travelers" || state.activeTab === "travelers") {
       await ensureBookingTravelersLoaded(Boolean(settings.refreshTravelers));
@@ -4877,7 +4860,6 @@ async function loadBookingWorkspace(bookingId, options) {
       await ensureBookingEmailsLoaded();
     }
 
-    if (state.activeTab === "documents") await bookingDocuments.ensure();
 
     if (state.bookingWorkspaceRequestId === requestId) {
       const tasksLoaded = bookingTasks.ensure();
@@ -4895,7 +4877,7 @@ async function loadBookingWorkspace(bookingId, options) {
     if (state.bookingWorkspaceRequestId === requestId) {
       state.bookingWorkspaceLoadingLabel = "";
       renderBookingWorkspace(elements, state);
-      clearLoading(elements, state);
+      if (!settings.preserveLoading) clearLoading(elements, state);
     }
   }
 }
@@ -5203,7 +5185,7 @@ async function populateBlueprintReservationUsers(dialog, field) {
   } catch (error) {
     if (!dialog.isConnected) return;
     const message = dialog.querySelector("[data-error]");
-    message.textContent = error.message || "Could not load reservations representatives. Reopen this action to retry.";
+    message.textContent = simplifyErrorMessage(error.message || "Could not load reservations representatives. Reopen this action to retry.");
     message.hidden = false;
   }
 }
@@ -5399,7 +5381,10 @@ async function executeBlueprintTransition(transition, data, expectedBookingId, b
         transitionId: String(transition.id),
         transitionDataJson: JSON.stringify(data || {}),
         actionUserJSON: JSON.stringify(actionUser)
-      });
+      }, { onProgress: progress => {
+        const message = setBlueprintTransitionButtonsBusy.loadingDialog?.querySelector("p");
+        if (message && progress?.message) message.textContent = progress.message;
+      } });
     } catch (cause) {
       throw buildBlueprintTransitionError(cause, context);
     }
@@ -5564,20 +5549,21 @@ function buildBlueprintTransitionError(payload, context) {
 
 async function refreshSelectedBookingAfterSync(bookingId, preserveSelection = true, syncType = "full") {
   if (String(state.selectedBookingId || "") !== String(bookingId)) return;
-  assertEzusSyncEditsSaved(state, elements, bookingId, bookingDocuments);
+  assertEzusSyncEditsSaved(state, elements, bookingId);
   const scope = String(syncType).replace(/travellers/g, "travelers");
   const refreshServices = scope === "full" || scope.includes("services");
   const refreshTravelers = scope === "full" || scope.includes("travelers");
   if (refreshServices) {
     await loadBookingWorkspace(bookingId, {
-      preserveNotice: true, preserveSelection, refreshTravelers,
-      preserveTravelers: !refreshTravelers, throwOnError: true, protectPendingEdits: true
+      preserveNotice: true, preserveLoading: true, preserveSelection, refreshTravelers,
+      preserveTravelers: !refreshTravelers, throwOnError: true, protectPendingEdits: true,
+      parallelRelatedReads: true
     });
   } else {
     const requestId = state.bookingWorkspaceRequestId;
     const booking = await crmGetRecord(MODULES.bookings, bookingId);
     if (String(state.selectedBookingId || "") !== String(bookingId) || state.bookingWorkspaceRequestId !== requestId) return;
-    assertEzusSyncEditsSaved(state, elements, bookingId, bookingDocuments);
+    assertEzusSyncEditsSaved(state, elements, bookingId);
     if (!booking) throw new Error("Could not refresh booking information after the sync.");
     state.selectedBooking = booking;
     renderBookingWorkspace(elements, state);
@@ -5606,19 +5592,17 @@ async function onSyncEzusClick(options) {
   const bookingId = booking.id;
   const ezusProjectRef = booking.Ezus_Project_ID || "";
 
-  if (!ezusProjectRef) {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(ezusProjectRef).trim())) {
     setError(elements, "This booking does not have Ezus_Project_ID, so the sync cannot start.");
     return;
   }
 
   try {
-    if (!beginEzusSync(state, elements, bookingId, bookingDocuments)) return;
+    if (!beginEzusSync(state, elements, bookingId)) return;
   } catch (error) { setError(elements, error.message); return; }
   setButtonsDisabled(elements, state, true);
   setError(elements, "");
-  setNotice(elements, "Syncing booking with Ezus...", {
-    loading: true
-  });
+  const syncProgress = createEzusSyncProgress(progress => setNotice(elements, progress.message, { loading: true, progress }));
 
   try {
     const response = await crmExecuteFunction("syncprojectfromezus", {
@@ -5628,7 +5612,7 @@ async function onSyncEzusClick(options) {
           syncActionUserEmail: state.currentUserEmail || ""
         }
       })
-    });
+    }, { onProgress: syncProgress });
 
     const payload = extractFunctionPayload(response);
     const errorDetails = getFunctionPayloadErrorDetails(response) || getFunctionPayloadErrorDetails(payload);
@@ -5636,10 +5620,14 @@ async function onSyncEzusClick(options) {
     assertEzusSyncConfirmed(payload);
 
     await refreshSelectedBookingAfterSync(bookingId, !fromCreateDraft);
+    syncProgress.complete();
     // This flow finishes by closing the loading dialog in finally, with no
     // success message. The workspace reload has already cleared selection.
-    if (fromCreateDraft) return;
-    setNotice(elements, "Booking synchronized successfully. You can now create your drafts.");
+    if (fromCreateDraft) {
+      if (payload?.activity_log_warning) setNotice(elements, payload.activity_log_warning);
+      return;
+    }
+    setNotice(elements, payload?.activity_log_warning || "Booking synchronized successfully. You can now create your drafts.");
   } catch (error) {
     setError(elements, "Could not finish synchronizing and refreshing this booking. " + (error && error.message || "Please try again."));
   } finally {
@@ -5659,18 +5647,18 @@ async function onRunAdminEzusSync(syncType, label) {
     return;
   }
 
-  if (!state.selectedBooking.Ezus_Project_ID) {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(state.selectedBooking.Ezus_Project_ID || "").trim())) {
     setError(elements, "This booking does not have Ezus_Project_ID, so the sync cannot start.");
     return;
   }
 
   const bookingId = state.selectedBooking.id;
   try {
-    if (!beginEzusSync(state, elements, bookingId, bookingDocuments)) return;
+    if (!beginEzusSync(state, elements, bookingId)) return;
   } catch (error) { setError(elements, error.message); return; }
   setButtonsDisabled(elements, state, true);
   setError(elements, "");
-  setNotice(elements, "Syncing " + label.toLowerCase() + " with Ezus...", { loading: true });
+  const syncProgress = createEzusSyncProgress(progress => setNotice(elements, progress.message, { loading: true, progress }));
 
   try {
     const response = await crmExecuteFunction("sync_runprojectfromezus", {
@@ -5681,7 +5669,7 @@ async function onRunAdminEzusSync(syncType, label) {
         }
       },
       syncType: syncType
-    });
+    }, { onProgress: syncProgress });
     const payload = extractFunctionPayload(response);
     const errorDetails = getFunctionPayloadErrorDetails(payload);
 
@@ -5691,7 +5679,8 @@ async function onRunAdminEzusSync(syncType, label) {
 
     assertEzusSyncConfirmed(payload);
     await refreshSelectedBookingAfterSync(bookingId, true, syncType);
-    setNotice(elements, payload && payload.message || label + " synced with Ezus.");
+    syncProgress.complete();
+    setNotice(elements, payload?.activity_log_warning || payload?.message || label + " synced with Ezus.");
   } catch (error) {
     setError(elements, error && error.message ? error.message : "Could not sync " + label.toLowerCase() + " with Ezus.");
   } finally {
@@ -5721,7 +5710,7 @@ async function onSyncContactToEzus() {
   }
 
   try {
-    if (!beginEzusSync(state, elements, booking.id, bookingDocuments)) return;
+    if (!beginEzusSync(state, elements, booking.id)) return;
   } catch (error) { setError(elements, error.message); return; }
   setButtonsDisabled(elements, state, true);
   setError(elements, "");
@@ -5807,6 +5796,9 @@ async function openAccountingPrepayment(bookingId, prepaymentId) {
 }
 
 export async function init() {
+  window.addEventListener("record-edit-lock-lost", event => {
+    setError(elements, event.detail.message);
+  });
   initServiceTextSize();
   state.zohoInitDebug = {
     status: "starting",

@@ -15,7 +15,6 @@ function fixture() {
   const context = vm.createContext({
     state: { selectedBookingId: "A", selectedBooking: { id: "A" }, bookingWorkspaceRequestId: 1 },
     elements: { bookingSearch: { value: "A" } },
-    bookingDocuments: { hasPendingChanges: () => false },
     bookingTasks: { hasPendingChanges: () => false },
     buildBookingLabel: booking => booking.id,
     setError: (_, message) => errors.push(message),
@@ -60,7 +59,7 @@ test("latest email reload wins, including returning to the same booking", async 
   assert.equal(c.state.emailsLoading, false);
 });
 test("changing and closing a booking preserve pending edits and explain how to continue", async () => {
-  for (const kind of ["notes", "status", "draft", "saving", "communication", "documents", "tasks"]) {
+  for (const kind of ["notes", "status", "draft", "saving", "communication", "tasks"]) {
     const { context: c, errors } = fixture();
     c.state.selectedService = { Service_Notes: "saved", Status_EZUS: "Unassigned" };
     if (kind === "notes") c.elements.fieldServiceNotes = { value: "unsaved" };
@@ -68,7 +67,6 @@ test("changing and closing a booking preserve pending edits and explain how to c
     if (kind === "draft") c.state.draftEditorOpen = true;
     if (kind === "saving") c.state.serviceStatusSaving = true;
     if (kind === "communication") c.state.communicationInlineEdit = true;
-    if (kind === "documents") c.bookingDocuments.hasPendingChanges = () => true;
     if (kind === "tasks") c.bookingTasks.hasPendingChanges = () => true;
     c.elements.bookingSearch.value = "B";
     assert.equal(await c.loadBookingWorkspace("B"), false);

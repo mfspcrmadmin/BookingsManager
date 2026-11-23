@@ -1,3 +1,4 @@
+import { simplifyErrorMessage } from "./app-feedback.js";
 import { recordEditLocks } from "./record-edit-locks.js";
 import { noteEditor } from "./communication-note-editor.js";
 import { escapeHtml } from "./utils.js";
@@ -84,6 +85,7 @@ export function renderCommunicationNote(note) {
 
 export function parseNotesField(raw, field) {
   if (field === "Review_Notes") {
+    raw = normalizeReviewNotes(raw);
     const recovered = recoverReviewNotes(raw);
     if (recovered) return recovered.doc;
   }
@@ -94,9 +96,19 @@ export function parseNotesField(raw, field) {
   return parseCommunicationNotes(raw);
 }
 
+// Ignore only empty rich-text wrappers around the whole JSON document.
+// Never strip HTML inside a note body or actual text appended after the JSON.
+export function normalizeReviewNotes(raw) {
+  if (typeof raw !== "string") return raw;
+  const match = raw.trim().match(/^(?:\s*<(?:div|p|span)(?:\s[^>]*)?>\s*)*(\{[\s\S]*\})(?:\s*(?:<br(?:\s[^>]*)?\s*\/?>|<\/?(?:div|p|span)(?:\s[^>]*)?>|&nbsp;))*\s*$/i);
+  if (!match) return raw;
+  try { parseCommunicationNotes(match[1]); return match[1]; } catch (_) { return raw; }
+}
+
 // Only recover text AFTER a complete, valid document. Braces inside strings
 // (including escaped quotes/backslashes) must never terminate the JSON prefix.
 export function recoverReviewNotes(raw) {
+  raw = normalizeReviewNotes(raw);
   if (typeof raw !== "string" || !raw.trimStart().startsWith("{")) return null;
   let depth = 0, quoted = false, escaped = false;
   for (let i = 0; i < raw.length; i++) {
@@ -128,8 +140,9 @@ export function recoverReviewNotes(raw) {
 }
 
 export async function repairReviewNotes(raw, bookingId, currentUserId) {
-  const recovered = recoverReviewNotes(raw);
-  if (!recovered) return raw;
+  const normalized = normalizeReviewNotes(raw);
+  const recovered = recoverReviewNotes(normalized);
+  if (!recovered) return normalized;
   if (!currentUserId) throw new Error("The signed-in user is unavailable. Reload the widget.");
   if (JSON.stringify(recovered.doc).length > 30000) throw new Error("The notes field is full. Imported text could not be saved.");
   const response = await crmExecuteFunction("reviewnotes_repair", {
@@ -190,7 +203,7 @@ export function renderBookingCommunication(booking, activeNotes = "Review_Notes"
       notes = legacyNotes(doc, field) + doc.notes.map(renderNoteCard).join("");
       notes = notes || '<p class="muted">No notes yet.</p>';
       manage = field === "Accounting_Notes" ? "" : button(field, "Add / Manage notes");
-    } catch (error) { notes = '<p role="status">' + escapeHtml(error.message) + '</p>'; }
+    } catch (error) { notes = '<p role="status">' + escapeHtml(simplifyErrorMessage(error.message || "Could not load this information.")) + '</p>'; }
     return '<section id="communication-history-' + field + '" class="communication-history" role="tabpanel" aria-labelledby="communication-switch-' + field + '"' + (field === activeNotes ? '' : ' hidden') + '><div class="communication-history-scroll">' + notes + '</div><div class="communication-history-footer">' + manage + '</div></section>';
   }).join("");
   const switcher = '<div class="communication-notes-tabs"><div class="segmented-control" role="tablist" aria-label="Internal notes">' + noteFields.map(([field, label]) => field === 'Accounting_Notes' ? '<button type="button" id="communication-switch-Accounting_Notes" class="segmented-control-button" role="tab" aria-selected="false" aria-disabled="true" title="Accounting Notes is currently unavailable." disabled>Accounting Notes</button>' : '<button type="button" id="communication-switch-' + field + '" class="segmented-control-button' + (field === activeNotes ? ' is-active' : '') + '" role="tab" aria-selected="' + (field === activeNotes) + '" aria-controls="communication-history-' + field + '" data-communication-switch="' + field + '">' + label + '</button>').join('') + '<button type="button" id="communication-switch-h_Notes" class="segmented-control-button" role="tab" aria-selected="false" aria-disabled="true" disabled>24h Notes</button></div><span class="communication-coming-soon" tabindex="0" role="img" aria-label="24h Notes: future functionality, currently unavailable." aria-describedby="communication-24h-tooltip"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg><span class="communication-coming-soon-tooltip" id="communication-24h-tooltip" role="tooltip">24h Notes is a future feature and is not available yet.</span></span></div>';
@@ -205,6 +218,7 @@ export async function openBookingCommunicationEditor(state, field, onSaved) {
   const id = String(state.selectedBooking.id);
   const dialog = document.createElement("dialog");
   dialog.className = "communication-editor";
+  dialog.setAttribute("data-edit-resource", MODULES.bookings + ":" + id);
   dialog.innerHTML = '<form><h2>' + escapeHtml(config[1]) + '</h2><label>Note<textarea required rows="10" disabled></textarea></label><p role="status">Loading…</p><div class="communication-editor-actions"><button type="button" class="button tertiary">Cancel</button><button type="submit" class="button primary" disabled>Save</button></div></form>';
   document.body.append(dialog);
   const form = dialog.querySelector("form"), input = dialog.querySelector("textarea"), status = dialog.querySelector('[role="status"]'), save = dialog.querySelector('[type="submit"]');
@@ -226,7 +240,7 @@ export async function openBookingCommunicationEditor(state, field, onSaved) {
     input.disabled = save.disabled = false;
     status.textContent = "";
     input.focus();
-  } catch (error) { status.textContent = error.message; return; }
+  } catch (error) { status.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); return; }
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy) return;
@@ -245,7 +259,7 @@ export async function openBookingCommunicationEditor(state, field, onSaved) {
       for (const booking of state.bookings || []) if (String(booking.id) === id) booking[field] = value;
       onSaved();
       dialog.close();
-    } catch (error) { status.textContent = error.message; }
+    } catch (error) { status.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); }
     finally { busy = false; input.disabled = save.disabled = false; }
   };
 }
@@ -266,6 +280,7 @@ async function openNotesDialog(state, field, onSaved) {
   const label = noteFields.find(item => item[0] === field)[1];
   const dialog = document.createElement("dialog");
   dialog.className = "communication-editor communication-notes-dialog";
+  dialog.setAttribute("data-edit-resource", MODULES.bookings + ":" + id);
   dialog.setAttribute("aria-label", label);
   dialog.innerHTML = '<header class="summary-section-header"><h2>' + label + '</h2><button type="button" class="button tertiary communication-edit-icon" data-close aria-label="Close" title="Close">' + closeIcon + '</button></header><p role="status"></p><div data-notes-body></div>';
   const body = dialog.querySelector("[data-notes-body]"), feedback = dialog.querySelector('[role="status"]');
@@ -290,7 +305,7 @@ async function openNotesDialog(state, field, onSaved) {
   headerActions.className = "communication-notes-header-actions";
   headerActions.append(expand, dialog.querySelector("[data-close]"));
   dialog.querySelector("header").append(headerActions);
-  let busy = false, fresh;
+  let busy = false, fresh, saving = false, closing = false;
   const button = (label, action) => {
     const node = document.createElement("button");
     node.type = "button"; node.className = "button tertiary compact"; node.textContent = label; node.onclick = action;
@@ -300,16 +315,30 @@ async function openNotesDialog(state, field, onSaved) {
   const setBusy = value => {
     busy = value;
     dialog.querySelectorAll("button, input").forEach(node => { node.disabled = value; });
+    dialog.querySelector("[data-close]").disabled = saving;
     dialog.querySelectorAll(".note-rich-input").forEach(node => { node.contentEditable = String(!value); node.setAttribute("aria-disabled", String(value)); });
   };
-  dialog.querySelector("[data-close]").onclick = () => { if (!busy) dialog.close(); };
-  dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
+  const closePanel = async () => {
+    if (saving || closing) return;
+    closing = true;
+    dialog.classList.add("is-closing");
+    if (!globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches && typeof dialog.animate === "function") {
+      try {
+        await dialog.animate([{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(48px)", opacity: 0 }],
+          { duration: 180, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }).finished;
+      } catch (_) { /* A cancelled animation must still finish closing. */ }
+    }
+    dialog.close();
+  };
+  dialog.querySelector("[data-close]").onclick = () => { void closePanel(); };
+  dialog.addEventListener("cancel", event => { event.preventDefault(); void closePanel(); });
   dialog.addEventListener("close", () => { void recordEditLocks.release(MODULES.bookings, id).catch(() => {}); dialog.remove(); }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
 
   const save = async (note, original, remove = false) => {
-    if (busy) return;
+    if (busy || closing) return;
+    saving = true;
     setBusy(true); feedback.textContent = "Saving…";
     try {
       await recordEditLocks.check(MODULES.bookings, id);
@@ -322,8 +351,8 @@ async function openNotesDialog(state, field, onSaved) {
       const value = changeCommunicationNote(latest?.[field], note, original, remove, field);
       const result = await saveCommunicationNotes(field, id, value, latest[field], state.currentUserId);
       publish(result.notesJson); draw(); feedback.textContent = result.notificationWarning || result.notificationMessage || "Saved";
-    } catch (error) { feedback.textContent = error.message; }
-    finally { setBusy(false); }
+    } catch (error) { feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); }
+    finally { saving = false; setBusy(false); }
   };
   const publish = value => {
     fresh = value;
@@ -353,7 +382,7 @@ async function openNotesDialog(state, field, onSaved) {
             const value = editor.read();
             if (!value.body) throw new Error("Enter a note.");
             void save({ ...note, ...value, editedAt: new Date().toISOString() }, note);
-          } catch (error) { feedback.textContent = error.message; }
+          } catch (error) { feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); }
         }));
         card.replaceChildren(editor.node, controls); editor.input.focus();
       }));
@@ -386,29 +415,29 @@ async function openNotesDialog(state, field, onSaved) {
         if (!state.currentUserId || !state.currentUserName) throw new Error("Current user is unavailable. Reload before adding a note.");
         if (!pending || pending.body !== value.body || JSON.stringify(pending.formatting) !== JSON.stringify(value.formatting)) pending = { id: crypto.randomUUID(), ...value, author: state.currentUserName, authorId: state.currentUserId, at: new Date().toISOString(), ...(context ? { context } : {}) };
         void save(pending);
-      } catch (error) { feedback.textContent = error.message; }
+      } catch (error) { feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); }
     };
     body.append(composer);
   };
   let editLeaseReady = false;
   const load = async () => {
-    setBusy(true); feedback.textContent = "Loading…"; body.replaceChildren();
+    setBusy(true); feedback.className = "communication-notes-loading"; feedback.textContent = "Loading notes..."; body.replaceChildren();
     try {
       if (!editLeaseReady) { await recordEditLocks.begin(MODULES.bookings, id); editLeaseReady = true; }
-      if (!dialog.isConnected) { await recordEditLocks.release(MODULES.bookings, id); return; }
-      await recordEditLocks.check(MODULES.bookings, id);
-      const record = await crmGetRecord(MODULES.bookings, id);
-      if (!dialog.isConnected) return;
+      else await recordEditLocks.check(MODULES.bookings, id);
+      if (!dialog.isConnected || closing) { await recordEditLocks.release(MODULES.bookings, id); return; }
+      const record = await crmGetRecord(MODULES.bookings, id, { reviewNotesOnly: field === "Review_Notes" });
+      if (!dialog.isConnected || closing) return;
       fresh = record?.[field];
       const repaired = field === "Review_Notes" ? await repairReviewNotes(fresh, id, state.currentUserId) : fresh;
-      const imported = repaired !== fresh;
-      if (imported) publish(repaired);
-      if (!dialog.isConnected) return;
+      const imported = repaired !== fresh && field === "Review_Notes" && Boolean(recoverReviewNotes(fresh));
+      if (repaired !== fresh) publish(repaired);
+      if (!dialog.isConnected || closing) return;
       draw(); feedback.textContent = imported ? "Text outside the JSON was imported and saved. No email was sent." : "";
     } catch (error) {
-      feedback.textContent = error.message;
+      feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again.");
       body.append(button("Retry", () => void load()));
-    } finally { setBusy(false); }
+    } finally { feedback.className = ""; setBusy(false); }
   };
   await load();
 }

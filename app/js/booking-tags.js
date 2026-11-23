@@ -1,3 +1,4 @@
+import { simplifyErrorMessage } from "./app-feedback.js";
 import { resolveWidgetRelationship } from "./widget-permissions.js";
 import { crmGetRecord } from "./api.js";
 import { MODULES } from "./constants.js";
@@ -259,7 +260,7 @@ async function openTagEditor(bookingId, field) {
     dialog.querySelectorAll("input, button").forEach(control => { control.disabled = true; });
     feedback.textContent = "Saving…";
     try { await action(); feedback.textContent = message; }
-    catch (error) { feedback.textContent = error.message || "Could not save tags."; }
+    catch (error) { feedback.textContent = simplifyErrorMessage(error.message || "Could not save tags."); }
     finally {
       busy = false;
       dialog.removeAttribute("aria-busy");
@@ -337,6 +338,6 @@ async function openTagEditor(bookingId, field) {
     selected = new Set(initial.filter(id => catalog.tags.some(tag => tag.id === id)));
     feedback.textContent = "";
     draw();
-  } catch (error) { feedback.textContent = error.message || catalogError; }
+  } catch (error) { feedback.textContent = simplifyErrorMessage(error.message || catalogError); }
   finally { busy = false; }
 }

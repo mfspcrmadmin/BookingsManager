@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 function load(file, context = {}) {
   vm.createContext(context);
-  vm.runInContext(fs.readFileSync('app/js/' + file, 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync('app/js/' + file, 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
   return context;
 }
 test('context produces an escaped link with lossless CRM IDs', () => {

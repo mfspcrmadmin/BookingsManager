@@ -94,7 +94,7 @@ export function setNotice(elements, message, options) {
     clearFeedback("info");
     return;
   }
-  showFeedback(message, settings.loading ? "loading" : "info");
+  showFeedback(message, settings.loading ? "loading" : "info", settings);
 }
 
 export function setError(elements, message) {
@@ -106,9 +106,6 @@ export function renderActiveTab(elements, state) {
   const activeTab = state.activeTab || "services";
   const isBookingTab = activeTab === "booking";
   const isServicesTab = activeTab === "services";
-  const isDocumentsTab = activeTab === "documents";
-  if (elements.tabDocuments) elements.tabDocuments.classList.toggle("active", isDocumentsTab);
-  if (elements.manageDocumentsPanel) elements.manageDocumentsPanel.hidden = !isDocumentsTab;
   if (elements.manageAutomaticPanel) elements.manageAutomaticPanel.hidden = activeTab !== "automatic";
   if (elements.tabAutomatic) elements.tabAutomatic.setAttribute("aria-expanded", String(activeTab === "automatic"));
   const isEmailsTab = activeTab === "emails";
@@ -635,6 +632,7 @@ function renderWorkspaceEmptyState() {
 }
 
 function renderWorkspaceDashboard(booking, state) {
+  const folderId = getBookingValue(booking, ["Booking_Workdrive_Folder_ID", "Booking Workdrive Folder ID", "Booking_WorkDrive_Folder_ID", "BookingWorkdriveFolderID", "Workdrive_Folder_ID"]);
   return [
     '<div class="workspace-dashboard-grid">',
     '  <section class="workspace-surface">',
@@ -644,7 +642,7 @@ function renderWorkspaceDashboard(booking, state) {
     '    <div class="workspace-system-grid">',
     buildWorkspaceSystemButton("Desk", "desk"),
     buildWorkspaceSystemButton("Ezus", "ezus"),
-    buildWorkspaceSystemButton("WorkDrive", "workdrive"),
+    buildWorkspaceSystemButton(folderId && folderId !== "-" ? "WorkDrive" : "Create WorkDrive folder", "workdrive"),
     buildWorkspaceSystemButton("Itinerary Link", "itinerary"),
     "    </div>",
     '    <div class="workspace-admin-grid">',

@@ -24,7 +24,7 @@ function harness() {
     }
     return result;
   };
-  vm.runInContext(fs.readFileSync(require.resolve('../app/js/card-purchase-management.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(require.resolve('../app/js/card-purchase-management.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
   const save = values => context.saveCardPurchaseEdit(state, '30', '10', { amount: '125.50', date: '2026-10-05', accountId: '20', notes: 'Updated', files: [], ...values });
   return { context, record, writes, uploads, state, save };
 }
@@ -103,7 +103,7 @@ test('non-own accounts are rejected', async () => {
 test('table keeps edit action visible and disables it for ineligible rows', () => {
   const h = harness();
   Object.assign(h.context, { formatCurrency: String, formatDateTime: String, getLookupName: value => value?.name || '' });
-  vm.runInContext(fs.readFileSync(require.resolve('../app/js/payments-controller.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), h.context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(require.resolve('../app/js/payments-controller.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), h.context);
   assert.match(h.context.renderCardPurchaseRow(h.record), /data-card-purchase-edit="10"/);
   assert.match(h.context.renderCardPurchaseRow(h.record), /data-card-purchase-delete="10"/);
   assert.doesNotMatch(h.context.renderCardPurchaseRow(h.record), / disabled/);

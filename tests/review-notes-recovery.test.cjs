@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const source = fs.readFileSync(path.join(__dirname, '../app/js/booking-communication.js'), 'utf8');
 function load(execute = () => assert.fail('Unexpected CRM write')) {
   const context = vm.createContext({ recordEditLocks: require("./helpers/record-edit-locks.cjs"), Intl, crmExecuteFunction: execute });
-  vm.runInContext(source.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + source.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
   return context;
 }
 const original = { id: 'one', body: 'DÍA 06: hotel\nQuoted "}" and \\ path', author: 'María', authorId: '123', at: '2026-09-15T10:03:11.461Z', formatting: [] };
@@ -176,4 +176,65 @@ test('saving repairs newly appended CRM text before sending the normal note save
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(order, ['repair', 'save']);
   assert.equal(JSON.parse(state.selectedBooking.Review_Notes).notes.length, 3);
+});
+
+test('empty rich-text wrappers do not trigger a repair or alter literal HTML inside note bodies', async () => {
+  let writes = 0;
+  const c = load(async () => { writes++; throw Error('No formatting-only repair'); });
+  const original = { version: 1, notes: [{ id: 'one', body: 'Keep <b>this</b> and "quotes"', author: 'User', at: '' }] };
+  const json = JSON.stringify(original);
+  for (const raw of [json + '<br>', json + '<br clear="none">', '<div>' + json + '</div><p><br></p>', '<p class="crm">' + json + '</p>']) {
+    assert.equal(c.normalizeReviewNotes(raw), json);
+    assert.equal(await c.repairReviewNotes(raw, '123', '42'), json);
+    assert.equal(c.parseNotesField(raw, 'Review_Notes').notes[0].body, original.notes[0].body);
+  }
+  assert.equal(writes, 0);
+});
+test('real appended text is still recovered and malformed JSON is never silently reconstructed', () => {
+  const c = load();
+  const value = prefix + '\n<p>A real additional note</p>';
+  assert.equal(c.normalizeReviewNotes(value), value);
+  assert.match(c.recoverReviewNotes(value).doc.notes.at(-1).body, /A real additional note/);
+  const broken = prefix.slice(0, -4) + '<br>';
+  assert.equal(c.normalizeReviewNotes(broken), broken);
+  assert.throws(() => c.parseNotesField(broken, 'Review_Notes'));
+});
+test('initial notes loading uses a single confirmed acquire and the notes-only read', async () => {
+  const { c } = dialogHarness(async () => assert.fail('No repair'));
+  let acquired = 0, checked = 0;
+  c.recordEditLocks = { begin: async () => { acquired++; }, check: async () => { checked++; }, release: async () => {} };
+  c.crmGetRecord = async (module, id, options) => {
+    assert.equal(module, 'Deals'); assert.equal(id, '123'); assert.equal(options.reviewNotesOnly, true);
+    return { Review_Notes: prefix };
+  };
+  await c.openBookingCommunicationEditor({ selectedBooking: { id: '123' }, currentUserId: '42' }, 'Review_Notes', () => {});
+  assert.equal(acquired, 1); assert.equal(checked, 0);
+});
+test('the notes panel waits for its closing animation and reduced-motion closes immediately', async () => {
+  for (const reduced of [false, true]) {
+    const { c, nodes } = dialogHarness(async () => assert.fail('No repair'));
+    c.crmGetRecord = async () => ({ Review_Notes: prefix });
+    c.matchMedia = () => ({ matches: reduced });
+    await c.openBookingCommunicationEditor({ selectedBooking: { id: '123' }, currentUserId: '42' }, 'Review_Notes', () => {});
+    const dialog = nodes.find(node => node.tag === 'dialog');
+    let closed = 0, finish;
+    dialog.close = () => { closed++; };
+    dialog.animate = () => { assert.equal(reduced, false); return { finished: new Promise(resolve => { finish = resolve; }) }; };
+    dialog.querySelector('[data-close]').onclick();
+    if (!reduced) { assert.equal(closed, 0); finish(); await new Promise(resolve => setImmediate(resolve)); }
+    assert.equal(closed, 1);
+  }
+});
+test('closing during notes loading cancels the late editor and releases its lease', async () => {
+  const { c, nodes } = dialogHarness(async () => assert.fail('No repair'));
+  let finish, releases = 0;
+  c.recordEditLocks = { begin: () => new Promise(resolve => { finish = resolve; }), release: async () => { releases++; } };
+  c.crmGetRecord = async () => assert.fail('A closing panel must not load notes');
+  const opening = c.openBookingCommunicationEditor({ selectedBooking: { id: '123' }, currentUserId: '42' }, 'Review_Notes', () => {});
+  const dialog = nodes.find(node => node.tag === 'dialog');
+  dialog.close = () => { dialog.isConnected = false; };
+  const close = dialog.querySelector('[data-close]');
+  assert.equal(close.disabled, false);
+  close.onclick(); finish(); await opening;
+  assert.equal(releases, 1);
 });

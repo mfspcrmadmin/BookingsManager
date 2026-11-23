@@ -120,3 +120,31 @@ test('an existing-request write attempt cannot be discarded even if no payments 
   assert.equal(f.context.prepaymentCreationDisposition(f.operation), 'recorded');
   assert.throws(() => f.context.discardUnsentPrepaymentCreation(f.state, f.operation));
 });
+
+
+test('prepayments automatically continue once after association repair, including an existing request', async () => {
+  for (const existingRequest of [false, true]) {
+    const f = fixture(); let finishCalculation, repaired = false, calculations = 0;
+    Object.assign(f.context, { setTimeout, clearTimeout });
+    vm.runInContext(fs.readFileSync(require.resolve('../app/js/payment-settlement.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), f.context);
+    if (existingRequest) { f.operation.requestId = 'existing-request'; f.operation.newRequest = false; }
+    f.dependencies.preflight = () => f.context.resolvePaymentSettlement('booking', 'supplier', [{ id: 'service' }], {
+      read: async module => module === 'Booking_Services'
+        ? { id: 'service', Booking: { id: 'booking' }, Supplier: { id: 'supplier' }, Supplier_Settlement: { id: 'group' } }
+        : { id: 'group', Booking: { id: 'booking' }, Supplier: { id: repaired ? 'supplier' : 'wrong' }, Settlement_Type: 'Supplier Services' },
+      execute: async () => { calculations++; await new Promise(resolve => { finishCalculation = resolve; }); repaired = true; return { details: { output: { error: false } } }; }
+    });
+    const saving = f.context.runPrepaymentCreation(f.state, f.operation, f.dependencies);
+    for (let attempt = 0; !finishCalculation && attempt < 50; attempt++) await new Promise(setImmediate);
+    assert.equal(typeof finishCalculation, 'function');
+    assert.equal(f.calls.length, 0);
+    await assert.rejects(f.context.runPrepaymentCreation(f.state, f.operation, f.dependencies), /already being saved/);
+    finishCalculation(); await saving;
+    assert.equal(calculations, 1);
+    assert.equal(f.calls.filter(row => row.module === 'Prepayments').length, 2);
+    assert.equal(f.calls.filter(row => row.module === 'Prepayment_Requests').length, existingRequest ? 0 : 1);
+    const count = f.calls.length;
+    await f.context.runPrepaymentCreation(f.state, f.operation, f.dependencies);
+    assert.equal(f.calls.length, count);
+  }
+});

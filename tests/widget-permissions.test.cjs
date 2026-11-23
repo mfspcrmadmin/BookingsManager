@@ -6,7 +6,7 @@ const c = vm.createContext({}); load(c);
 test('each CRM profile retains its explicit privileges without granting native permissions', () => {
   for (const profile of ['Standard', 'Sales Standard', 'Reservations Standard', 'Sales-Res Standard', 'Finance Standard', 'Product Standard', 'Administrator', 'Finance Administrator', 'Product Administrator']) {
     const state = identity(profile), p = c.getWidgetPermissions(state);
-    assert.equal(p.manageDocuments, profile === 'Administrator');
+    assert.equal('manageDocuments' in p, false);
     assert.equal(p.adminActions, profile === 'Administrator');
     assert.equal(p.managePrepaymentRequester, ['Administrator', 'Finance Administrator'].includes(profile));
     assert.equal(p.overridePrepaymentCutoff, p.managePrepaymentRequester);
@@ -40,13 +40,13 @@ test('missing, inactive, ambiguous, conflicting and unknown relationships deny p
 test('display-name matches and cached role flags never establish identity', () => {
   const state = { currentUserId: 'user', currentUserEmail: 'user@example.com', currentUserName: 'Same name', currentUserIsAdministrator: true, currentUserRelationshipProfile: 'Administrator',
     bookingTagRelationships: [{ User_Alias: 'Same name', Profile: 'Administrator', Status: 'Active' }] };
-  assert.equal(c.getWidgetPermissions(state).manageDocuments, false);
+  assert.equal(c.getWidgetPermissions(state).adminActions, false);
 });
 test('revocation takes effect without trusting cached administrator flags', () => {
   const state = identity('Administrator');
-  assert.equal(c.getWidgetPermissions(state).manageDocuments, true);
+  assert.equal(c.getWidgetPermissions(state).adminActions, true);
   state.bookingTagRelationships[0].Profile = 'Standard';
-  assert.equal(c.getWidgetPermissions(state).manageDocuments, false);
+  assert.equal(c.getWidgetPermissions(state).adminActions, false);
   state.bookingTagRelationships[0].Status = 'Inactive';
   assert.equal(c.resolveWidgetRelationship(state), null);
 });
@@ -54,5 +54,5 @@ test('case and surrounding whitespace normalize while both identity values remai
   const state = identity('  Finance Administrator  ');
   state.currentUserEmail = ' USER@EXAMPLE.COM ';
   assert.equal(c.getWidgetPermissions(state).managePrepaymentRequester, true);
-  assert.equal(c.getWidgetPermissions(state).manageDocuments, false);
+  assert.equal(c.getWidgetPermissions(state).adminActions, false);
 });

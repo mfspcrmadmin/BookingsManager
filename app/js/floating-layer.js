@@ -1,3 +1,5 @@
+import { normalizeTooltip } from "./interface-system.js";
+
 const TOOLTIP_OFFSET = 8;
 const VIEWPORT_GUTTER = 8;
 
@@ -42,11 +44,9 @@ function positionTooltip() {
 }
 
 function showTooltip(trigger) {
-  if (trigger.closest(".document-studio, .documents-library") &&
-      (trigger.hasAttribute("title") || trigger.hasAttribute("data-studio-tooltip-active"))) {
-    hideTooltip();
-    return;
-  }
+  // Also normalize synchronously if a controller changed the title between
+  // the last observer update and this pointer/focus event.
+  normalizeTooltip(trigger);
   const message = trigger.getAttribute("data-tooltip");
   if (!message) {
     return;
@@ -58,7 +58,9 @@ function showTooltip(trigger) {
   if (element.parentElement !== host) host.appendChild(element);
   element.textContent = message;
   element.hidden = false;
-  trigger.setAttribute("aria-describedby", element.id);
+  const descriptions = new Set((trigger.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean));
+  descriptions.add(element.id);
+  trigger.setAttribute("aria-describedby", [...descriptions].join(" "));
   positionTooltip();
 }
 
@@ -68,7 +70,9 @@ function hideTooltip(trigger) {
   }
 
   if (activeTrigger) {
-    activeTrigger.removeAttribute("aria-describedby");
+    const descriptions = (activeTrigger.getAttribute("aria-describedby") || "").split(/\s+/).filter(id => id && id !== tooltip?.id);
+    if (descriptions.length) activeTrigger.setAttribute("aria-describedby", descriptions.join(" "));
+    else activeTrigger.removeAttribute("aria-describedby");
   }
   activeTrigger = null;
   if (tooltip) {
@@ -108,3 +112,4 @@ export function initFloatingLayer() {
   window.addEventListener("resize", positionTooltip);
   document.addEventListener("scroll", positionTooltip, true);
 }
+

@@ -11,7 +11,7 @@ function setup(extra = {}) {
     crmGetAllUsers: async () => [], crmGetRecord: async () => null, crmUpdateRecord: async () => ({}),
     ...extra
   });
-  vm.runInContext(source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
   return context;
 }
 const bookingId = "616617000135728065";

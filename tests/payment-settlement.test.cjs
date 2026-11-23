@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 function harness() {
   const ctx = vm.createContext({ setTimeout, clearTimeout });
-  vm.runInContext(fs.readFileSync(require.resolve('../app/js/payment-settlement.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), ctx);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(require.resolve('../app/js/payment-settlement.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), ctx);
   let linked = false, calls = 0, waits = 0;
   const deps = {
     read: async module => module === 'Booking_Services' ? { id: '3', Booking: {id:'1'}, Supplier:{id:'2'}, Supplier_Settlement: linked ? {id:'4'} : null } : { id:'4', Booking:{id:'1'}, Supplier:{id:'2'}, Settlement_Type:'Supplier Services' },
@@ -25,7 +25,7 @@ test('running job waits and rechecks, without treating it as success', async () 
 test('CRM failure and unconfirmed success both block payment', async () => {
   for (const output of [{error:true,message:'Calculation failed'}, {error:false}, null]) {
     const h=harness(); h.deps.execute=async()=>({details:{output}});
-    await assert.rejects(h.run(), /Calculation failed|siguen sin settlement|no ha confirmado/);
+    await assert.rejects(h.run(), /Calculation failed|vincular correctamente|confirmar la preparaci/);
   }
 });
 
@@ -59,7 +59,7 @@ test('wrong booking or supplier blocks even when a lookup is present', async () 
 });
 test('unresponsive CRM times out instead of leaving the spinner indefinitely', async () => {
   const h=harness(); h.deps.timeoutMs=10; h.deps.read=()=>new Promise(()=>{});
-  await assert.rejects(h.run(), /a tiempo/);
+  await assert.rejects(h.run(), /tardando/);
 });
 
 test('popup closes on success and retains safely rendered errors with no spinner', async () => {
@@ -67,13 +67,74 @@ test('popup closes on success and retains safely rendered errors with no spinner
     const nodes = Object.fromEntries(['h3','.booking-browser-sync-spinner','[role=status]','[data-message]','button'].map(key=>[key,{hidden:false,setAttribute(){},focus(){},addEventListener(){}}]));
     const dialog={isConnected:false,addEventListener(){},querySelector:key=>nodes[key],showModal(){this.shown=true;},remove(){this.isConnected=false;this.removed=true;}};
     const ctx=vm.createContext({document:{createElement:()=>dialog,body:{appendChild(node){node.isConnected=true;}}},setTimeout,clearTimeout});
-    vm.runInContext(fs.readFileSync(require.resolve('../app/js/payment-settlement.js'),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,''),ctx);
+    vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(require.resolve('../app/js/payment-settlement.js'),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,''),ctx);
     ctx.resolvePaymentSettlement=async (booking,supplier,services,deps)=>{deps.waiting();if(fail)throw Error('<CRM error>');return '4';};
     if(fail){
-      await assert.rejects(ctx.requirePaymentSettlement('1','2',[]), /CRM error/);
-      assert.equal(dialog.isConnected,true);assert.equal(nodes['[data-message]'].textContent,'<CRM error>');
+      await assert.rejects(ctx.requirePaymentSettlement('1','2',[]), error => error.code === 'PAYMENT_PREPARATION_FAILED' && error.cause.message === '<CRM error>');
+      assert.equal(dialog.isConnected,true);assert.match(nodes['[data-message]'].textContent, /El registro no ha continuado/); assert.doesNotMatch(nodes['[data-message]'].textContent, /CRM error|settlement/i);
       assert.equal(nodes['.booking-browser-sync-spinner'].hidden,true);assert.equal(nodes.button.hidden,false);
     } else {assert.equal(await ctx.requirePaymentSettlement('1','2',[]),'4');assert.equal(dialog.removed,true);}
     assert.equal(dialog.shown,true);
+    const explanation = dialog.innerHTML.match(/<p data-message>([^<]+)/)[1];
+    assert.doesNotMatch(explanation, /settlement/i);
+    assert.match(explanation, /unos segundos/);
+    assert.match(explanation, /autom/);
+  }
+});
+
+
+for (const problem of ['foreign booking', 'foreign supplier', 'wrong type', 'missing record', 'wrong returned id']) {
+  test('automatically repairs association with ' + problem + ' before continuing', async () => {
+    const h = harness(); h.link(); const read = h.deps.read, execute = h.deps.execute; let repaired = false;
+    h.deps.read = async (...args) => {
+      const row = await read(...args);
+      if (args[0] !== 'Supplier_Settlements' || repaired) return row;
+      if (problem === 'foreign booking') return { ...row, Booking: { id: 'other' } };
+      if (problem === 'foreign supplier') return { ...row, Supplier: { id: 'other' } };
+      if (problem === 'wrong type') return { ...row, Settlement_Type: 'Agent Commission' };
+      if (problem === 'wrong returned id') return { ...row, id: 'other' };
+      return null;
+    };
+    h.deps.execute = async (...args) => { const result = await execute(...args); repaired = true; return result; };
+    assert.equal(await h.run(), '4'); assert.deepEqual(h.counts(), [1, 1]);
+  });
+}
+
+test('different associations across selected services trigger one recalculation and fresh verification', async () => {
+  const h = harness(); let repaired = false;
+  h.deps.read = async (module, id) => module === 'Booking_Services'
+    ? { id, Booking: { id: '1' }, Supplier: { id: '2' }, Supplier_Settlement: { id: repaired || id === '3' ? '4' : '6' } }
+    : { id, Booking: { id: '1' }, Supplier: { id: '2' }, Settlement_Type: 'Supplier Services' };
+  const execute = h.deps.execute;
+  h.deps.execute = async (...args) => { repaired = true; return execute(...args); };
+  const ctx = vm.createContext({ setTimeout, clearTimeout });
+  vm.runInContext(fs.readFileSync(require.resolve('../app/js/payment-settlement.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), ctx);
+  assert.equal(await ctx.resolvePaymentSettlement('1', '2', [{ id: '3' }, { id: '5' }], h.deps), '4');
+  assert.deepEqual(h.counts(), [1, 1]);
+});
+
+test('post-recalculation propagation only retries reads; persistent inconsistency cannot create a payment', async () => {
+  for (const eventuallyVisible of [false, true]) {
+    const h = harness(); const read = h.deps.read; let recalculated = false, freshReads = 0;
+    const execute = h.deps.execute;
+    h.deps.execute = async (...args) => { recalculated = true; return execute(...args); };
+    h.deps.read = async (...args) => {
+      const row = await read(...args);
+      if (args[0] === 'Booking_Services' && recalculated && (++freshReads < 2 || !eventuallyVisible)) return { ...row, Supplier_Settlement: null };
+      return row;
+    };
+    let writes = 0;
+    const save = async () => { await h.run(); writes++; };
+    if (eventuallyVisible) { await save(); assert.equal(writes, 1); }
+    else { await assert.rejects(save(), /vincular correctamente/); assert.equal(writes, 0); }
+    assert.deepEqual(h.counts(), [1, 1]);
+  }
+});
+
+test('foreign or mismatched service records never trigger recalculation', async () => {
+  for (const change of [{ id: 'wrong' }, { Booking: { id: 'wrong' } }, { Supplier: { id: 'wrong' } }]) {
+    const h = harness(), read = h.deps.read;
+    h.deps.read = async (...args) => ({ ...await read(...args), ...change });
+    await assert.rejects(h.run(), /verificar/); assert.deepEqual(h.counts(), [0, 0]);
   }
 });

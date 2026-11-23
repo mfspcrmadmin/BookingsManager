@@ -102,7 +102,7 @@ test("Assign Reservation stops on failed, unconfirmed or rejected saves and on b
 test("reservation selector includes only active reservations staff and fails closed on load errors", async () => {
   const f = setup();
   const helpers = ["populateBlueprintReservationUsers", "buildOwnerOptionsFromUserRelationships", "extractUserRelationshipUser", "isIncludedUserRelationshipOwner", "getUserRelationshipText", "getUserRelationshipId"];
-  vm.runInContext(helpers.map(name => extract(source, name)).join("\n"), f.context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + helpers.map(name => extract(source, name)).join("\n"), f.context);
   const select = { value: "", focus() {}, addEventListener(type, fn) { this[type] = fn; } }, submit = {}, error = {};
   let loadedOptions;
   f.context.initializeReservationSelector = (_, options) => { loadedOptions = options; return {}; };
@@ -133,7 +133,7 @@ test("reservation selector includes only active reservations staff and fails clo
   }
 });
 function setup(respond = () => sdkResponse(ok)) {
-  const calls = [], refreshes = [], logs = [], notices = [], errors = [], dialogs = [];
+  const calls = [], refreshes = [], logs = [], notices = [], errors = [], dialogs = [], workdriveDialogs = [];
   const state = { currentUserId: "616617000000000001", currentUserEmail: "rep@example.com", currentUserName: "Reservation Rep", selectedBookingId: "616617000166482045", bookingBlueprint: { processInfo, transitions: [transition] } };
   const context = vm.createContext({
     document: {
@@ -141,6 +141,8 @@ function setup(respond = () => sdkResponse(ok)) {
       createElement() { return { setAttribute() {}, addEventListener() {}, showModal() {}, close() {}, remove() {} }; }
     },
     recordEditLocks: require("./helpers/record-edit-locks.cjs"), bookingDocuments: { reset() {}, sync() {}, async ensure() {} }, state, elements: {}, MODULES: { bookings: "Deals" },
+    automaticNotifications: { reset() {}, async ensure() {} },
+    openWorkdriveFolderDialog: options => workdriveDialogs.push(options),
     isCreateEzusTransition: () => false,
     renderBookingSummary() {},
     loadUserBlueprint: async () => ({ blueprint: { process_info: state.bookingBlueprint.processInfo, transitions: state.bookingBlueprint.transitions.map(item => ({ ...item, color_code: item.color_code || "#2385ef" })) } }),
@@ -159,14 +161,14 @@ function setup(respond = () => sdkResponse(ok)) {
   // Controller contract tests stub the native execution boundary. Its session,
   // payload and no-retry behavior are exercised in blueprint-native.test.cjs.
   context.executeNativeBlueprint = async args => context.ZOHO.CRM.FUNCTIONS.execute("blueprint_executetransition", { arguments: JSON.stringify(args) });
-  vm.runInContext(read("utils.js").replace(/export /g, "") + "\n" + extract(read("api.js"), "crmExecuteFunction") + "\n" + names.map(name => extract(source, name)).join("\n"), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + read("utils.js").replace(/export /g, "") + "\n" + extract(read("api.js"), "crmExecuteFunction") + "\n" + names.map(name => extract(source, name)).join("\n"), context);
   const run = () => context.executeBlueprintTransition(transition, {});
   async function click() {
     const button = { disabled: false, getAttribute: () => transition.id };
     await context.onWorkspaceActionClick({ stopPropagation() {}, target: { closest: selector => selector === "[data-blueprint-transition-id]" ? button : null } });
     return button;
   }
-  return { context, state, calls, refreshes, logs, notices, errors, dialogs, run, click };
+  return { context, state, calls, refreshes, logs, notices, errors, dialogs, workdriveDialogs, run, click };
 }
 
 test("real SDK envelope preserves the execution contract and all digits in IDs", async () => {
@@ -333,10 +335,10 @@ test("a slow earlier load cannot attach its Blueprint to a newer selected bookin
   c.onCloseBookingReportDialog = () => {};
   c.onCloseCardPurchaseDialog = () => {};
   c.bookingTasks = { reset() {}, async ensure() {} };
-  vm.runInContext(read("ezus-sync-guard.js").replace(/^export /gm, "") + "\n" + extract(source, "canLeaveBookingWorkspace"), c);
-  vm.runInContext(extract(source, "clearActiveBookingWorkspace"), c);
+  vm.runInContext(require("./helpers/error-messages.cjs") + read("ezus-sync-guard.js").replace(/^export /gm, "") + "\n" + extract(source, "canLeaveBookingWorkspace"), c);
+  vm.runInContext(require("./helpers/error-messages.cjs") + extract(source, "clearActiveBookingWorkspace"), c);
   for (const name of ["showLoading", "clearLoading", "indexSteps", "resetServiceFilters", "resetTravelersState", "renderBookingWorkspace", "renderBookingSummary", "ensureDeskTicketLoaded", "applyServiceFilter", "renderSelectionPanel", "renderEmailsPanel", "renderTravelersWorkspace", "renderBookingBrowserPanel", "renderActiveTab", "renderPaymentsWorkspace"]) c[name] = () => {};
-  vm.runInContext(extract(source, "loadBookingWorkspace"), c);
+  vm.runInContext(require("./helpers/error-messages.cjs") + extract(source, "loadBookingWorkspace"), c);
   const oldLoad = c.loadBookingWorkspace("old");
   await c.loadBookingWorkspace("new");
   finishOld({ transitions: [{ id: "old-transition" }] });
@@ -409,7 +411,8 @@ for (const name of ["New Booking Won", "Auto-Assign Booking Won", "Autoassign"])
       f.state.selectedBooking = { Booking_Workdrive_Folder_ID: "stale-folder" };
       f.context.crmGetRecord = async () => ({ Booking_Workdrive_Folder_ID: value });
       const button = await f.click();
-      assert.match(f.errors.at(-1), /WorkDrive folder.*Reservations/);
+      assert.equal(f.workdriveDialogs.length, 1);
+      assert.equal(f.workdriveDialogs[0].bookingId, f.state.selectedBookingId);
       assert.equal(f.dialogs.length, 0);
       assert.equal(button.disabled, false);
       await assert.rejects(f.context.executeBlueprintTransition(action, {}), /WorkDrive folder.*Reservations/);

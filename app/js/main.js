@@ -1,3 +1,5 @@
+import { configureEditingRecovery } from "./app-feedback.js";
+import { state } from "./state.js";
 import { init } from "./booking-controller.js";
 import { initInterfaceSystem } from "./interface-system.js";
 import { initQueueDropdowns } from "./queue-dropdowns.js";
@@ -88,4 +90,5 @@ initFloatingLayer();
 initQueueDropdowns();
 initInterfaceSystem();
 initServiceTravelers();
+configureEditingRecovery(() => [state.selectedBookingId, state.activeTab, state.selectedServiceId, state.selectedDraftRecordId].join(":"));
 init();

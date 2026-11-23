@@ -467,6 +467,7 @@ export async function selectService(serviceId) {
       await recordEditLocks.begin(MODULES.bookingServices, serviceId);
       if (state.selectedBookingId !== bookingId) { await recordEditLocks.release(MODULES.bookingServices, serviceId); return; }
       state.serviceEditLeaseId = serviceId;
+      globalThis.document?.querySelector?.("#services-workspace .detail-panel")?.setAttribute("data-edit-resource", MODULES.bookingServices + ":" + serviceId);
       state.recordEditingLocksActive = true;
     }
   void loadServicePaymentStatusOptions();

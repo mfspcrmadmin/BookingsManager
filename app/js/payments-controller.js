@@ -1,3 +1,4 @@
+import { renderCreatorReports, ensureActiveCreatorReports } from "./creator-booking-reports.js";
 import { crmGetRelatedRecords } from "./api.js";
 import { canEditCardPurchase } from "./card-purchase-management.js";
 import { createColumnResizer } from "./service-column-resizing.js";
@@ -30,6 +31,7 @@ export function renderPaymentsWorkspace(elements, state) {
   });
   renderCardPurchases(elements, state);
   renderPrepayments(elements, state);
+  renderCreatorReports(elements, state);
 }
 
 export async function setPaymentTab(elements, state, tabName) {
@@ -37,6 +39,7 @@ export async function setPaymentTab(elements, state, tabName) {
   renderPaymentsWorkspace(elements, state);
   if (tabName === "cardPurchases") await ensureCardPurchasesLoaded(elements, state);
   if (tabName === "prepayments") await ensurePrepaymentsLoaded(elements, state);
+  await ensureActiveCreatorReports(elements, state);
 }
 
 export async function refreshCardPurchases(elements, state) {

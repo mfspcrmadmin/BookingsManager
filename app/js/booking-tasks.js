@@ -1,3 +1,4 @@
+import { simplifyErrorMessage } from "./app-feedback.js";
 import { recordEditLocks } from "./record-edit-locks.js";
 import { crmSearchRecord, crmCreateRecord, crmGetRecord, crmUpdateRecord, crmGetAllUsers } from "./api.js";
 import { escapeHtml, formatDate } from "./utils.js";
@@ -79,6 +80,7 @@ export function openTaskEditor(taskId, bookingId, onSaved, dependencies = {}) {
   const isNew = !taskId;
   const dialog = document.createElement("dialog");
   dialog.className = "communication-editor task-edit-dialog";
+  dialog.setAttribute("data-edit-resource", "Tasks:" + taskId);
   dialog.setAttribute("aria-labelledby", "task-edit-title");
   const options = (field, values) => values.map(value => '<option class="' + taskTone(field, value) + '">' + escapeHtml(value) + '</option>').join("");
   dialog.innerHTML = '<form><div class="task-edit-heading"><div class="task-edit-title-context"><h2 id="task-edit-title">' + (isNew ? 'New task' : 'Edit task') + '</h2><p data-task-owner></p></div><button type="button" class="button tertiary compact icon-button" data-task-dismiss aria-label="Close dialog" title="Close">&times;</button></div>' +
@@ -136,7 +138,7 @@ export function openTaskEditor(taskId, bookingId, onSaved, dependencies = {}) {
       dialog.close();
       await onSaved(fields);
     } catch (error) {
-      if (isCurrent()) status.textContent = error.message || "Could not save task.";
+      if (isCurrent()) status.textContent = simplifyErrorMessage(error.message || "Could not save task.");
     } finally { if (dialog.isConnected) setBusy(false); }
   };
   dialog.showModal();
@@ -180,7 +182,7 @@ export function openTaskEditor(taskId, bookingId, onSaved, dependencies = {}) {
           owner.value = users.some(user => String(user.id) === String(selected)) ? selected : "";
         } catch (error) { if (isCurrent()) status.textContent = "Could not load task owners. You can still assign the task to yourself. " + (error.message || ""); }
       }
-    } catch (error) { if (isCurrent()) status.textContent = error.message || "Could not load task."; }
+    } catch (error) { if (isCurrent()) status.textContent = simplifyErrorMessage(error.message || "Could not load task."); }
   })();
   return dialog;
 }
@@ -385,7 +387,7 @@ export function createBookingTasksController(elements, state, dependencies = {})
           data.saving = false;
           await ensure(true);
         } catch (error) {
-          if (isCurrent()) find('[role="status"]').textContent = error.message || "Could not close task.";
+          if (isCurrent()) find('[role="status"]').textContent = simplifyErrorMessage(error.message || "Could not close task.");
         } finally {
           if (isCurrent()) {
             data.saving = false;

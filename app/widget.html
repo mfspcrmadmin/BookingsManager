@@ -13,7 +13,6 @@
     <link rel="stylesheet" href="./styles/booking-financial.css">
     <link rel="stylesheet" href="./styles/booking-tasks.css">
     <link rel="stylesheet" href="./styles/automatic-notifications.css">
-    <link rel="stylesheet" href="./styles/booking-documents.css">
     <link rel="stylesheet" href="./styles/booking-queue-table.css">
     <link rel="stylesheet" href="./styles/communication-attachments.css">
     <link rel="stylesheet" href="./styles/draft-loading.css">
@@ -199,6 +198,7 @@
             <div class="booking-quick-access-links">
               <a id="quick-access-desk" class="button tertiary compact booking-quick-access-link" target="_blank" rel="noopener noreferrer" hidden>Desk Ticket ↗</a>
               <a id="quick-access-workdrive" class="button tertiary compact booking-quick-access-link" target="_blank" rel="noopener noreferrer" hidden>Workdrive Folder ↗</a>
+              <button id="quick-access-workdrive-create" type="button" class="button tertiary compact booking-quick-access-link" hidden>Create WorkDrive folder</button>
               <a id="quick-access-ezus" class="button tertiary compact booking-quick-access-link" target="_blank" rel="noopener noreferrer" hidden>Ezus Program ↗</a>
               <a id="quick-access-axus" class="button tertiary compact booking-quick-access-link" target="_blank" rel="noopener noreferrer" hidden>Axus Itinerary ↗</a>
             </div>
@@ -256,7 +256,6 @@
               <nav class="page-tabs" aria-label="Booking workspace sections">
                 <button id="tab-booking" class="page-tab" type="button">Booking</button>
                 <button id="tab-services" class="page-tab active" type="button">Services</button>
-                <button id="tab-documents" class="page-tab" type="button" aria-controls="manage-documents-panel" hidden>Documents</button>
                 <button id="tab-emails" class="page-tab" type="button">Emails</button>
                 <button id="tab-tasks" class="page-tab" type="button" aria-controls="manage-tasks-panel">Tasks <span class="tasks-tab-count" aria-hidden="true">0</span></button>
                 <button id="tab-payments" class="page-tab" type="button">Payments</button>
@@ -617,7 +616,6 @@
       </section>
 
 
-      <section id="manage-documents-panel" class="tab-panel" aria-label="Travel documents" hidden></section>
       <section id="manage-tasks-panel" class="tab-panel" aria-label="Booking tasks" hidden></section>
 
       <section id="manage-automatic-panel" class="tab-panel" hidden></section>
@@ -799,14 +797,12 @@
             <button id="payment-tab-renfe" class="payments-tab" type="button" role="tab" aria-selected="false">Renfe Payments</button>
           </nav>
 
-          <section id="payment-travelers-panel" class="payments-subpanel" role="tabpanel">
-            <div class="payments-subpanel-copy"><h3>Travelers Payments</h3><p>Payment requests and completed payments for travelers.</p></div>
-            <a class="button tertiary compact" href="https://creatorapp.zoho.eu/madeforspainandportugal/administration-manager/#Report:All_Travellers_Payments" target="_blank" rel="noopener noreferrer">Open Travelers Payments in Creator</a>
+          <section id="payment-travelers-panel" class="payments-subpanel payments-subpanel--table" role="tabpanel">
+            <div data-creator-report="travelers"></div>
           </section>
 
-          <section id="payment-refunds-panel" class="payments-subpanel" role="tabpanel" hidden>
-            <div class="payments-subpanel-copy"><h3>Refunds</h3><p>Client refund records.</p></div>
-            <a class="button tertiary compact" href="https://creatorapp.zoho.eu/madeforspainandportugal/administration-manager/#Report:All_Refunds" target="_blank" rel="noopener noreferrer">Open Refunds in Creator</a>
+          <section id="payment-refunds-panel" class="payments-subpanel payments-subpanel--table" role="tabpanel" hidden>
+            <div data-creator-report="refunds"></div>
           </section>
 
           <section id="payment-prepayments-panel" class="payments-subpanel payments-subpanel--table" role="tabpanel" hidden>
@@ -819,20 +815,17 @@
               <div class="table-wrap payments-card-purchases-table-wrap"><table class="services-table payments-card-purchases-table"><thead><tr><th>Card transaction</th><th>Transaction type</th><th>Accounting status</th><th>Amount</th><th>Transaction date</th><th>Card payment account</th><th>Supplier</th><th>Booking service</th><th>Original card purchase</th><th>Transaction notes</th><th>Supporting documents</th><th class="card-purchase-col-actions" scope="col">Actions</th></tr></thead><tbody id="card-purchases-body"><tr><td colspan="12" class="table-empty">Open this tab to load card transactions for the selected booking.</td></tr></tbody></table></div>
           </section>
 
-          <section id="payment-renfe-panel" class="payments-subpanel" role="tabpanel" hidden>
-            <div class="payments-subpanel-copy"><h3>Renfe Payments</h3><p>Supplier payment records for RENFE services.</p></div>
-            <a class="button tertiary compact" href="https://creatorapp.zoho.eu/madeforspainandportugal/administration-manager/#Report:All_Renfe_Payments" target="_blank" rel="noopener noreferrer">Open Renfe Payments in Creator</a>
+          <section id="payment-renfe-panel" class="payments-subpanel payments-subpanel--table" role="tabpanel" hidden>
+            <div data-creator-report="renfe"></div>
           </section>
         </section>
       </section>
 
       <section id="manage-reports-panel" class="tab-panel creator-reports-panel" hidden>
         <section class="creator-reports-card card">
-          <div class="card-header"><div><h2 class="panel-mini-title">Reports</h2><p class="creator-reports-intro">Open the corresponding Administration Manager report.</p></div></div>
-          <div class="table-wrap"><table class="services-table creator-reports-table"><thead><tr><th>Report</th><th>Description</th><th></th></tr></thead><tbody>
-            <tr><td><strong>Cancellations</strong></td><td>Booking cancellation reports.</td><td><a class="button tertiary compact" href="https://creatorapp.zoho.eu/madeforspainandportugal/administration-manager/#Report:All_Cancellations" target="_blank" rel="noopener noreferrer">Open report</a></td></tr>
-            <tr><td><strong>Changes</strong></td><td>Booking change reports.</td><td><a class="button tertiary compact" href="https://creatorapp.zoho.eu/madeforspainandportugal/administration-manager/#Report:All_Changes" target="_blank" rel="noopener noreferrer">Open report</a></td></tr>
-          </tbody></table></div>
+          <div class="card-header"><h2 class="panel-mini-title">Reports</h2></div>
+          <section class="creator-booking-report" data-creator-report="cancellations"></section>
+          <section class="creator-booking-report" data-creator-report="changes"></section>
         </section>
       </section>
 

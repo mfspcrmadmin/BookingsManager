@@ -21,6 +21,8 @@ function setup(payload, rejection) {
     setError() {}, setNotice() {}, loadBookingWorkspace: async () => { refreshes++; }
   });
   vm.runInContext(execution, context);
+  // These tests exercise error propagation; the loading dialog has its own UI tests.
+  context.setBlueprintTransitionButtonsBusy = () => {};
   return { context, logs, refreshes: () => refreshes,
     run: () => context.executeBlueprintTransition({ id: "transition-1", name: "FID Sent" }, { Notes: "PRIVATE NOTE" }) };
 }

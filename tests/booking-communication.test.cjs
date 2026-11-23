@@ -4,7 +4,7 @@ const vm = require("node:vm");
 const { test } = require("node:test");
 const source = fs.readFileSync(require("node:path").join(__dirname, "../app/js/booking-communication.js"), "utf8");
 const context = vm.createContext({ Intl, escapeHtml: value => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") });
-vm.runInContext(source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
+vm.runInContext(require("./helpers/error-messages.cjs") + source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
 const note = { id: "one", body: "Hello <team>", author: "Anna", at: "2026-09-14T10:00:00Z", formatting: [{ start: 0, end: 5, bold: true, underline: true }] };
 test("24h notes preserve formatting, other authors and document extensions when adding", () => {
   const raw = JSON.stringify({ version: 1, extra: true, notes: [note] });
@@ -119,7 +119,7 @@ test("Accounting Notes uses its dedicated save and notification function", async
     crmExecuteFunction() {},
     window: { AccountingNotesSave: { save: async args => { request = args; return { notesJson: args.notes }; } }, ReviewNotesSave: { save: () => assert.fail("Accounting Notes must not use Review Notes notifications") } }
   });
-  vm.runInContext(source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), saveContext);
+  vm.runInContext(require("./helpers/error-messages.cjs") + source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), saveContext);
   const raw = JSON.stringify({ version: 1, notes: [note] });
   const result = await saveContext.saveCommunicationNotes("Accounting_Notes", "booking", raw, "", "user");
   assert.equal(result.notesJson, raw);
@@ -131,7 +131,7 @@ test("Accounting Notes uses its dedicated save and notification function", async
 test("Review Notes keeps its existing notification save flow", async () => {
   let request;
   const saveContext = vm.createContext({ Intl, crmExecuteFunction() {}, window: { ReviewNotesSave: { save: async args => { request = args; return { notesJson: args.notes }; } } } });
-  vm.runInContext(source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), saveContext);
+  vm.runInContext(require("./helpers/error-messages.cjs") + source.replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), saveContext);
   await saveContext.saveCommunicationNotes("Review_Notes", "booking", "new", "previous", "user");
   assert.equal(request.expectedNotes, "previous");
   assert.equal(request.notes, "new");

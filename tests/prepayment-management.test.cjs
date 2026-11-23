@@ -353,8 +353,11 @@ test('amount respects invoice allocations and other instalments', async () => {
   await assert.rejects(h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 89, dueDate: '2026-09-24' }), /allocated/);
   h.get(MODULES.prepaymentRequests, '20').Transaction_Type = 'Partial Payment';
   h.put(MODULES.prepayments, { id: '11', Prepayment_Request: { id: '20' }, Amount: 20 });
-  await assert.rejects(h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 100, dueDate: '2026-09-24' }), /request total/);
-  assert.equal(h.writes.length, 0);
+  await h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 130, dueDate: '2026-09-24' });
+  assert.equal(h.get(MODULES.prepaymentRequests, '20').Amount, 150);
+  await h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 95, dueDate: '2026-09-24' });
+  assert.equal(h.get(MODULES.prepaymentRequests, '20').Amount, 115);
+  assert.equal(h.get(MODULES.prepayments, '11').Amount, 20);
 });
 
 test('request failure reports the already saved amount/date', async () => {
@@ -389,4 +392,20 @@ test('delete popup requires confirmation; cancel never mutates CRM', async () =>
   assert.equal(h.deletes.length, 3);
   assert.ok(h.state.deletedPrepaymentRecords['30'].payments.includes('10'));
   for (const service of [...h.state.services, ...h.state.filteredServices, h.state.selectedService]) assert.equal(service.Payment_Status, 'To be paid');
+});
+
+test('partial totals retain paid amounts and exclude cancelled instalments without writing them', async () => {
+  const h = harness();
+  h.get(MODULES.prepaymentRequests, '20').Transaction_Type = 'Partial Payment';
+  h.put(MODULES.prepayments, { id: '11', Prepayment_Request: { id: '20' }, Amount: 60, Accounting_Status: 'Prepayment recorded' });
+  h.put(MODULES.prepayments, { id: '12', Prepayment_Request: { id: '20' }, Amount: 40, Accounting_Status: 'Cancelled' });
+  await h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 25, dueDate: '2026-09-24' });
+  assert.equal(h.get(MODULES.prepaymentRequests, '20').Amount, 85);
+  assert.ok(h.writes.every(([module, payload]) => module !== MODULES.prepayments || payload.id === '10'));
+});
+
+test('preflight validates amounts without any writes', async () => {
+  const h = harness();
+  await h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 25, dueDate: '2026-09-24', validateOnly: true });
+  assert.equal(h.writes.length, 0);
 });

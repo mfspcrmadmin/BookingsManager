@@ -1,3 +1,4 @@
+import { simplifyErrorMessage } from "./app-feedback.js";
 import { syncServiceStatusDropdown } from "./service-status-dropdown.js";
 import { pendingPrepaymentCreation, beginPrepaymentCreation, savePrepaymentCreation, runPrepaymentCreation, finishPrepaymentCreation, prepaymentCreationDisposition, discardUnsentPrepaymentCreation, prepaymentCreationSummary } from "./prepayment-creation.js";
 import { getWidgetPermissions } from "./widget-permissions.js";
@@ -245,9 +246,17 @@ export function initializePrepayments(elements, state, onSaved) {
       if (action.disabled) return;
       action.disabled = true;
       const deleting = action.hasAttribute("data-prepayment-delete");
+      const loading = document.createElement("dialog");
+      loading.className = "prepayment-edit-loading";
+      loading.setAttribute("aria-label", "Loading prepayments");
+      loading.setAttribute("aria-busy", "true");
+      loading.innerHTML = '<div role="status"><span class="booking-browser-sync-spinner" aria-hidden="true"></span><span>Loading prepayments&hellip;</span></div>';
+      loading.addEventListener("cancel", event => event.preventDefault());
+      document.body.appendChild(loading);
+      loading.showModal();
       openPrepaymentManagement(elements, state, deleting ? action.dataset.prepaymentDelete : action.dataset.prepaymentEdit, deleting, onSaved)
         .catch(error => showFeedback(error.message || "Could not open prepayment.", "error"))
-        .finally(() => { action.disabled = false; });
+        .finally(() => { loading.close(); loading.remove(); action.disabled = false; });
       return;
     }
     const invoiceButton = event.target.closest("[data-prepayment-invoices]");
@@ -472,7 +481,7 @@ function openPrepaymentRecovery(elements, state, operation, onSaved) {
       discardUnsentPrepaymentCreation(state, operation);
       dialog.close();
       showFeedback("Unsent prepayment plan discarded. Existing CRM records were kept.", "success");
-    } catch (error) { dialog.querySelector('[data-status]').textContent = error.message; updateDiscard(); }
+    } catch (error) { dialog.querySelector('[data-status]').textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); updateDiscard(); }
   };
   dialog.querySelector('[data-close]').onclick = () => { if (!busy) dialog.close(); };
   dialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });

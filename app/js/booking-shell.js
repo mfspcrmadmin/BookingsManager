@@ -400,7 +400,7 @@ function renderBookingBrowserSync(booking, state) {
   const syncMessage = buildEzusSyncMessage(booking, lastSyncAtRaw);
   const tooltip = "Last synchronized by: " + (lastSyncBy || "Unknown") + ". When: " + (lastSyncAtRaw ? formatDateTime(lastSyncAtRaw) : "Unknown");
   const isSyncing = Boolean(state.syncingEzusBookingIds && state.syncingEzusBookingIds[String(booking.id)]);
-  const canSync = Boolean(booking.Ezus_Project_ID) && !isSyncing;
+  const canSync = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(booking.Ezus_Project_ID || "").trim()) && !isSyncing;
   return [
     '<div class="booking-browser-sync">',
     '  <strong title="' + escapeHtml(tooltip) + '">' + escapeHtml(syncLabel) + "</strong>",
@@ -717,18 +717,19 @@ function renderBookingQuickAccess(elements, booking, itineraryFormat) {
   }
 
   const deskTicketId = getBookingQuickAccessValue(booking, ["Desk Ticket ID", "Desk_Ticket_ID", "Desk_Ticket_Id", "DeskTicketID"]);
-  const workdriveFolderId = getBookingQuickAccessValue(booking, ["Booking Workdrive Folder ID", "Booking_Workdrive_Folder_ID", "Booking_WorkDrive_Folder_ID", "BookingWorkdriveFolderID", "Workdrive_Folder_ID"]);
+  const workdriveFolderId = getBookingQuickAccessValue(booking, ["Booking_Workdrive_Folder_ID", "Booking Workdrive Folder ID", "Booking_WorkDrive_Folder_ID", "BookingWorkdriveFolderID", "Workdrive_Folder_ID"]);
   const ezusProjectApi = getBookingQuickAccessValue(booking, ["Ezus Project API", "Ezus_Project_API", "Ezus_Project_Api", "EzusProjectAPI", "Ezus_Project_ID"]);
   const axusItineraryId = getBookingQuickAccessValue(booking, ["Axus_ID", "Axus Itinerary ID", "Axus_Itinerary_ID", "AXUS_Itinerary_ID", "Axus_Itinerary_Id", "AXUS Itinerary ID"]);
   const isAxus = itineraryFormat === "AXUS";
 
   setQuickAccessLink(elements.quickAccessDesk, deskTicketId, "https://desk.zoho.eu/agent/madeforspainandportugal/new-request-handling/tickets/details/");
   setQuickAccessLink(elements.quickAccessWorkdrive, workdriveFolderId, "https://workdrive.zoho.eu/folder/");
+  if (elements.quickAccessWorkdriveCreate) elements.quickAccessWorkdriveCreate.hidden = !booking || Boolean(workdriveFolderId);
   setQuickAccessLink(elements.quickAccessEzus, ezusProjectApi, "https://pro.ezus.io/project?id=");
   setQuickAccessLink(elements.quickAccessAxus, isAxus ? axusItineraryId : "", "https://axustravelapp.com/admin/itinerary/");
 
   if (elements.quickAccessBookingLinks) {
-    elements.quickAccessBookingLinks.hidden = !booking || ![deskTicketId, workdriveFolderId, ezusProjectApi, isAxus ? axusItineraryId : ""].some(Boolean);
+    elements.quickAccessBookingLinks.hidden = !booking;
   }
   elements.bookingQuickAccess.hidden = false;
 }
@@ -742,6 +743,8 @@ function setQuickAccessLink(linkElement, id, urlPrefix) {
   if (!linkElement) {
     return;
   }
+
+  if (urlPrefix === "https://pro.ezus.io/project?id=" && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(id || "").trim())) id = "";
 
   linkElement.hidden = !id;
   if (id) {

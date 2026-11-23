@@ -9,6 +9,7 @@ function load(context, file) {
 
 for (const type of ['Refund', 'Purchase']) test(type + ' saves the correct original transaction relationship', async () => {
   const writes = [], errors = [];
+  let finishCalculation, repaired = false, recalculations = 0;
   const input = value => ({ value });
   const context = vm.createContext({ recordEditLocks: require("./helpers/record-edit-locks.cjs"),
     state: {
@@ -25,7 +26,18 @@ for (const type of ['Refund', 'Purchase']) test(type + ' saves the correct origi
     },
     MODULES: { cardPurchases: 'Card_Purchases' },
     requireSupplierPaymentReference: async () => 'SUP',
-    requirePaymentSettlement: async () => 'settlement',
+    setTimeout, clearTimeout,
+    requirePaymentSettlement: async () => context.resolvePaymentSettlement('booking', 'supplier', [{ id: 'service' }], {
+      read: async module => module === 'Booking_Services'
+        ? { id: 'service', Booking: { id: 'booking' }, Supplier: { id: 'supplier' }, Supplier_Settlement: { id: 'settlement' } }
+        : { id: 'settlement', Booking: { id: repaired ? 'booking' : 'wrong-booking' }, Supplier: { id: 'supplier' }, Settlement_Type: 'Supplier Services' },
+      execute: async (name, args) => {
+        assert.equal(name, 'recalculatesuppliersettlementsforbooking'); assert.equal(args.bookingId, 'recover:booking');
+        recalculations++;
+        await new Promise(resolve => { finishCalculation = resolve; });
+        repaired = true; return { details: { output: { error: false } } };
+      }
+    }),
     crmCreateRecord: async (module, payload) => { writes.push({ module, payload }); return { id: 'new' }; },
     setError: (_, message) => { if (message) errors.push(message); }, setNotice() {}
   });
@@ -34,9 +46,19 @@ for (const type of ['Refund', 'Purchase']) test(type + ' saves the correct origi
   context.discardUnsentCardPurchaseCreation = () => {};
   context.completeCardPurchaseCreation = async (_, bookingId, serviceId, options) => options.create(options.payload);
   context.finishCardPurchaseCreation = () => {};
+  const preparePayment = context.requirePaymentSettlement;
+  load(context, 'payment-settlement.js');
+  context.requirePaymentSettlement = preparePayment;
   load(context, 'dialogs-controller.js');
   context.uploadCardPurchaseSupportingDocuments = async () => [{ File_Id__s: 'file' }];
-  await context.onSubmitCardPurchaseForm({ preventDefault() {} });
+  const submitted = context.onSubmitCardPurchaseForm({ preventDefault() {} });
+  for (let attempt = 0; !finishCalculation && attempt < 50; attempt++) await new Promise(setImmediate);
+  assert.equal(typeof finishCalculation, 'function', errors.join(' | '));
+  assert.equal(context.elements.cardPurchaseSubmit.disabled, true);
+  assert.equal(writes.length, 0);
+  await context.onSubmitCardPurchaseForm({ preventDefault() {} }); // Duplicate click while preparing.
+  assert.equal(recalculations, 1); assert.equal(writes.length, 0);
+  finishCalculation(); await submitted;
   assert.deepEqual(errors, []);
   assert.equal(writes.length, 1);
   const { payload } = writes[0];

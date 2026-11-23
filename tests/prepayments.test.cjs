@@ -36,7 +36,7 @@ function harness(search) {
   require('./helpers/widget-permissions.cjs').load(context);
   context.requestCrmAttachmentsV8 = (module, id, field, changes) => changes === undefined
     ? context.crmGetRecord(module, id) : context.crmUpdateRecord(module, { id, [field]: changes });
-  vm.runInContext(fs.readFileSync(require.resolve('../app/js/prepayment-creation.js'), 'utf8').replace(/^export /gm, ''), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(require.resolve('../app/js/prepayment-creation.js'), 'utf8').replace(/^export /gm, ''), context);
   const runRecovery = context.runPrepaymentCreation;
   context.runPrepaymentCreation = (state, operation, dependencies) => runRecovery(state, operation, { ...dependencies, create: async (module, payload) => {
     const result = await dependencies.create(module, payload);
@@ -44,10 +44,10 @@ function harness(search) {
     if (id) recoveryRecords.set(module + ':' + id, { id, ...payload });
     return result;
   } });
-  vm.runInContext(fs.readFileSync(require.resolve('../app/js/supplier-payment-reference.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(require.resolve('../app/js/supplier-payment-reference.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
   const supplierHelper = fs.readFileSync(path.join(__dirname, "../app/js/utils.js"), "utf8").match(/export function getServiceSupplierName\(service\) \{[\s\S]*?\n\}/)[0].replace(/^export /, "");
-  vm.runInContext(supplierHelper, context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../app/js/prepayments-controller.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + supplierHelper, context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(path.join(__dirname, "../app/js/prepayments-controller.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
   context.prepaymentToday = () => "2026-09-01";
   return { context, nodes };
 }
@@ -421,7 +421,7 @@ test("CRM search passes pagination in the SDK request configuration", async () =
     ZOHO: { CRM: { API: { searchRecord: async config => { request = config; return { data: [] }; } } } },
     extractRecords: response => response.data
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../app/js/api.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(path.join(__dirname, "../app/js/api.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
   await context.crmSearchRecord("Prepayments", "(Prepayment_Request:equals:r1)", 3, 200);
   assert.equal(request.page, 3);
   assert.equal(request.per_page, 200);
@@ -735,7 +735,7 @@ test("CRM create errors retain the field and code from resolved and rejected res
     ZOHO: { CRM: { API: { insertRecord: async () => failure } } },
     extractRecords: response => response.data || []
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "../app/js/api.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(path.join(__dirname, "../app/js/api.js"), "utf8").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), context);
   await assert.rejects(context.crmCreateRecord("Prepayment_Requests", {}), /Prepayment_Requests: invalid data \[INVALID_DATA\] Field: Requested_Date. Expected type: datetime/);
   context.ZOHO.CRM.API.insertRecord = async () => { throw { responseText: JSON.stringify(failure) }; };
   await assert.rejects(context.crmCreateRecord("Prepayment_Requests", {}), /Field: Requested_Date/);
@@ -804,7 +804,7 @@ test('prepayment file preview reuses CRM getFile and reports access errors', asy
     window: { ZOHO: { CRM: { API: { getFile: async value => { requested = value.id; throw new Error('No access'); } } } } },
     document: { createElement: () => ({ querySelector: selector => selector === '.card-purchase-preview-content' ? content : { addEventListener() {} } }), body: { appendChild() {} } }
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/js/payments-controller.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + fs.readFileSync(path.join(__dirname, '../app/js/payments-controller.js'), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
   await context.previewPaymentAttachment({ file_Id: 'crm-file', File_Name__s: 'Proforma.pdf' });
   assert.equal(requested, 'crm-file');
   assert.match(content.innerHTML, /Check your access/);
@@ -933,7 +933,7 @@ test('adjusted dates use Madrid cutoff and expose past-date conflicts without ro
   const {context} = harness(async () => []);
   // Restore the real business-calendar helper; other form fixtures use a fixed business day.
   const source = fs.readFileSync(path.join(__dirname,'../app/js/prepayments-controller.js'),'utf8');
-  vm.runInContext(source.match(/function prepaymentToday\(now = new Date\(\)\) \{[\s\S]*?\n\}/)[0],context);
+  vm.runInContext(require("./helpers/error-messages.cjs") + source.match(/function prepaymentToday\(now = new Date\(\)\) \{[\s\S]*?\n\}/)[0],context);
   const state = {currentUserRelationshipProfile:'Reservations'};
   const final = context.prepaymentDateCalculation('Within 2 days','2026-11-12').final;
   assert.equal(final,'2026-11-13');

@@ -15,19 +15,43 @@ function element() {
   return { hidden: false, classes, classList: { toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name), remove: name => classes.delete(name) }, setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; } };
 }
 
+test("WorkDrive offers creation when missing and switches to the confirmed link", () => {
+  const context = vm.createContext({ getBookingValue: (booking, keys) => keys.map(key => booking[key]).find(Boolean) || "" });
+  vm.runInContext(["renderBookingQuickAccess", "getBookingQuickAccessValue", "setQuickAccessLink"].map(extract).join("\n"), context);
+  const elements = Object.fromEntries(["bookingQuickAccess", "quickAccessBookingLinks", "quickAccessEzus", "quickAccessAxus", "quickAccessDesk", "quickAccessWorkdrive", "quickAccessWorkdriveCreate"].map(key => [key, element()]));
+  for (const folder of [undefined, "", "-"]) {
+    context.renderBookingQuickAccess(elements, { Booking_Workdrive_Folder_ID: folder }, "");
+    assert.equal(elements.quickAccessWorkdrive.hidden, true);
+    assert.equal(elements.quickAccessWorkdriveCreate.hidden, false);
+    assert.equal(elements.quickAccessBookingLinks.hidden, false);
+  }
+  context.renderBookingQuickAccess(elements, { Booking_Workdrive_Folder_ID: "folder123" }, "");
+  assert.equal(elements.quickAccessWorkdrive.hidden, false);
+  assert.equal(elements.quickAccessWorkdriveCreate.hidden, true);
+  assert.equal(elements.quickAccessWorkdrive.href, "https://workdrive.zoho.eu/folder/folder123");
+  context.renderBookingQuickAccess(elements, null, "");
+  assert.equal(elements.quickAccessWorkdriveCreate.hidden, true);
+  assert.equal(elements.quickAccessBookingLinks.hidden, true);
+});
+
 test("Ezus Quick Access appears with a project ID regardless of itinerary format", () => {
   const context = vm.createContext({ getBookingValue: (booking, keys) => keys.map(key => booking[key]).find(Boolean) || "" });
   vm.runInContext(["renderBookingQuickAccess", "getBookingQuickAccessValue", "setQuickAccessLink"].map(extract).join("\n"), context);
   const elements = Object.fromEntries(["bookingQuickAccess", "quickAccessEzus", "quickAccessAxus", "quickAccessDesk", "quickAccessWorkdrive"].map(key => [key, element()]));
   for (const format of ["", "AXUS", "EZUS", "Not set"]) {
-    context.renderBookingQuickAccess(elements, { Ezus_Project_ID: "project-123" }, format);
+    context.renderBookingQuickAccess(elements, { Ezus_Project_ID: "11111111-2222-4333-8444-555555555555" }, format);
     assert.equal(elements.quickAccessEzus.hidden, false);
-    assert.equal(elements.quickAccessEzus.href, "https://pro.ezus.io/project?id=project-123");
+    assert.equal(elements.quickAccessEzus.href, "https://pro.ezus.io/project?id=11111111-2222-4333-8444-555555555555");
     assert.equal(elements.bookingQuickAccess.hidden, false);
   }
   context.renderBookingQuickAccess(elements, {}, "EZUS");
   assert.equal(elements.quickAccessEzus.hidden, true);
   assert.equal(elements.quickAccessEzus.href, undefined);
+  for (const value of ["https://crm.zoho.eu/crm/org20093299576/tab/Potentials/123", "MFSP2601097", "https://crm.zoho.eu/crm/org20093299576/tab/Potentials/null"]) {
+    context.renderBookingQuickAccess(elements, { Ezus_Project_ID: value }, "EZUS");
+    assert.equal(elements.quickAccessEzus.hidden, true);
+    assert.equal(elements.quickAccessEzus.href, undefined);
+  }
 });
 
 test("missing FID link is neutral only for Sales Standard and styles reset when filled", () => {

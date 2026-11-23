@@ -3,13 +3,41 @@ import { recordEditLocks } from "./record-edit-locks.js";
 import { executeNativeBlueprint } from "./blueprint-native.js";
 import { executeWorkflowOperation, executeRecoverableFunction } from "./workflow-operation-api.js";
 
-export async function crmGetRecord(entity, recordId) {
+export async function crmGetRecord(entity, recordId, options = {}) {
+  if (entity === "Deals" && options.reviewNotesOnly) {
+    return { id: String(recordId), Review_Notes: await crmReadFullReviewNotes(recordId) };
+  }
   const response = await ZOHO.CRM.API.getRecord({
     Entity: entity,
     RecordID: recordId
   });
 
-  return extractRecords(response)[0] || null;
+  const record = extractRecords(response)[0] || null;
+  // Rich-text projections can be only a prefix of the stored document.
+  // Never parse or save Review Notes from that partial projection.
+  if (entity === "Deals" && record && typeof record.Review_Notes === "string" && record.Review_Notes !== "") {
+    record.Review_Notes = await crmReadFullReviewNotes(recordId);
+  }
+  return record;
+}
+
+export async function crmReadFullReviewNotes(recordId) {
+  let value = await crmExecuteFunction("widget_recordlease", {
+    action: "widget_operation",
+    requestBody: JSON.stringify({ operation: "reviewnotes_read", bookingId: String(recordId) })
+  });
+  for (let depth = 0; depth < 8; depth++) {
+    if (typeof value === "string") {
+      try { value = JSON.parse(value); } catch (_) { break; }
+      continue;
+    }
+    if (!value || value.success === false || value.error === true || value.status === "error" ||
+        value.code && String(value.code).toUpperCase() !== "SUCCESS") break;
+    if (value.details?.output !== undefined) { value = value.details.output; continue; }
+    if (value.success === true && String(value.booking_id) === String(recordId) && typeof value.notesJson === "string") return value.notesJson;
+    break;
+  }
+  throw new Error("The complete Review Notes could not be loaded. No notes were changed. " + (value?.message || "Refresh the booking before editing notes."));
 }
 
 export async function crmGetAllRecords(entity, page, perPage, options) {
@@ -226,17 +254,17 @@ export async function crmCreateRecord(entity, payload) {
   return confirmCrmWrite(response, entity, "create");
 }
 
-export async function crmExecuteFunction(functionName, args) {
+export async function crmExecuteFunction(functionName, args, options = {}) {
   // Zoho supplies this reserved identity context. Never serialize a caller's
   // replacement into the request, including case variants of the reserved key.
   if (Object.keys(args || {}).some(key => key.toLowerCase() === "crmapirequest")) {
     throw new Error("The authenticated CRM context must be supplied by Zoho. Reload the widget.");
   }
-  const privateOperations = ["comm_reconcilecommunicationdelivery", "servicepax_manage", "widget_workflowrecovery"];
+  const privateOperations = ["comm_reconcilecommunicationdelivery", "servicepax_manage", "widget_workflowrecovery", "reviewnotes_repair"];
   const execute = () => functionName === "widget_workflowrecovery"
-    ? executeWorkflowOperation(ZOHO.CRM, JSON.parse(args?.requestBody || "{}"))
+    ? executeWorkflowOperation(ZOHO.CRM, JSON.parse(args?.requestBody || "{}"), options)
     : ["syncprojectfromezus", "sync_runprojectfromezus"].includes(functionName)
-      ? executeRecoverableFunction(ZOHO.CRM, functionName, args)
+      ? executeRecoverableFunction(ZOHO.CRM, functionName, args, options)
       : ZOHO.CRM.FUNCTIONS.execute(privateOperations.includes(functionName) ? "widget_recordlease" : functionName, {
     arguments: JSON.stringify(privateOperations.includes(functionName)
       ? { action: "widget_operation", requestBody: JSON.stringify({ ...(args || {}), operation: functionName }) }
@@ -244,13 +272,14 @@ export async function crmExecuteFunction(functionName, args) {
   });
   const guarded = ["comm_updatecommunicationdraft", "comm_updatecommunicationservices", "comm_regeneratedraftforcommunication", "comm_deletecommunication", "comm_sendcommunicationdraft", "comm_reconcilecommunicationdelivery"];
   if (guarded.includes(functionName) && args?.communicationId) return recordEditLocks.write("Communications", String(args.communicationId), execute);
+  if (functionName === "reviewnotes_repair" && args?.bookingId) return recordEditLocks.write("Deals", String(args.bookingId), execute);
   if (functionName === "widget_workflowrecovery") {
     const request = JSON.parse(args?.requestBody || "{}");
     if (["resume", "prepare_start", "assignment_start", "review", "stop"].includes(request.action) && request.bookingId) return recordEditLocks.write("Deals", String(request.bookingId), execute);
   }
   if (functionName === "blueprint_executetransition") {
     if (!args?.moduleApiName || !args?.recordId) throw new Error("The workflow target is missing. Reload the booking before continuing.");
-    return recordEditLocks.write(args.moduleApiName, String(args.recordId), () => executeNativeBlueprint(args));
+    return recordEditLocks.write(args.moduleApiName, String(args.recordId), () => executeNativeBlueprint(args, undefined, options));
   }
   const bookingFunctions = ["createprojectinezuswithprefix", "createprojectinezus_1", "syncprojectfromezus", "sync_runprojectfromezus", "sendfullbookingtoaxus"];
   if (bookingFunctions.includes(functionName) && args?.bookingId) return recordEditLocks.write("Deals", String(args.bookingId), execute);
