@@ -224,7 +224,7 @@ function renderRequest(request, allPayments) {
   const instructions = notes ? '<div class="prepayment-instructions"><strong>Payment instructions</strong>' + (notes.length > 240 || notes.split("\n").length > 3
     ? '<div class="prepayment-instructions-text is-collapsed">' + text(notes) + '</div><button type="button" class="prepayment-notes-toggle" data-prepayment-notes aria-expanded="false">Show more</button>'
     : '<div class="prepayment-instructions-text">' + text(notes) + '</div>') + '</div>' : '';
-  const info = '<span class="prepayment-status-heading">Accounting status <button type="button" class="prepayment-status-help" data-prepayment-status-help aria-label="Accounting status legend" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5"/><circle cx="10" cy="6" r=".7"/></svg></button></span>';
+  const info = '<span class="prepayment-status-heading">Accounting status <button type="button" class="prepayment-status-help" data-prepayment-status-help aria-label="Accounting status legend" title="View accounting status guide" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg></button></span>';
   const table = payments.length ? '<div class="table-wrap" tabindex="0" role="region" aria-label="Prepayments for ' + escapeHtml(getLookupName(request.Supplier) || request.Name || "request") + '"><table class="services-table prepayments-table"><colgroup>' + prepaymentColumns.map(([key, , width]) => '<col style="width:' + width + 'px">').join('') + '</colgroup><thead><tr>' + prepaymentColumns.map(([key, label]) => '<th scope="col" class="prepayment-col-' + key + '">' + (key === "status" ? info : label) + '</th>').join('') + '</tr></thead><tbody>' +
     payments.map(payment => {
       const editBlocked = payment.Vendor_Payment || isPrepaymentPaid(payment) || ["Paid", "Cancelled"].includes(payment.Accounting_Status);
@@ -900,6 +900,7 @@ export async function openPrepaymentForm(elements, state, onSaved, service = sta
     saving = true;
     form.querySelector("fieldset").disabled = true;
     dialog.querySelector('[type="submit"]').disabled = true;
+    dialog.querySelector('[type="submit"]').ariaBusy = "true";
     feedback.textContent = "Saving prepayment…";
     try {
       const freshServices = await readPrepaymentServices(includedServices(), bookingId, supplierId);
@@ -958,7 +959,7 @@ export async function openPrepaymentForm(elements, state, onSaved, service = sta
         input("request").disabled = true;
         dialog.querySelectorAll("[data-new-request] input, [data-new-request] select, [data-new-request] textarea, [data-new-request] button").forEach(node => { node.disabled = true; });
       }
-    } finally { saving = false; form.querySelector("fieldset").disabled = false; dialog.querySelector('[type="submit"]').disabled = false; }
+    } finally { dialog.querySelector('[type="submit"]').ariaBusy = "false"; saving = false; form.querySelector("fieldset").disabled = false; dialog.querySelector('[type="submit"]').disabled = false; }
   });
 }
 

@@ -8,6 +8,19 @@
 .service-state-trigger:focus-visible { outline: 1px solid var(--accent, #0f766e); outline-offset: 1px; border-color: var(--accent, #0f766e); }
 .service-state-trigger:disabled { cursor: not-allowed; opacity: .6; }
 .service-state-trigger[aria-busy="true"] { cursor: progress; }
+.card-account-trigger { height: auto; min-height: 42px; padding: 10px 12px; border-radius: 8px; }
+.card-account-trigger .service-state-label,
+.card-account-menu .service-state-label { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.5; }
+.card-account-trigger[aria-expanded="true"] { border-color: var(--accent, #0f766e); box-shadow: 0 0 0 3px #0f766e14; }
+.card-account-menu { padding: 6px; border-radius: 12px; border-color: #dce7e1; box-shadow: 0 12px 36px #18372a24, 0 2px 6px #18372a0a; }
+.card-account-menu .service-state-option { height: auto; min-height: 42px; padding: 10px 12px; gap: 12px; border-radius: 7px; margin-block: 2px; }
+.card-account-menu .service-state-option[aria-selected="true"] { background: #eaf5f0; color: #185948; font-weight: 600; }
+.card-account-search { position: sticky; top: -6px; z-index: 1; display: flex; align-items: center; gap: 9px; padding: 9px 10px; margin: -1px -1px 6px; border-bottom: 1px solid #e5ede8; background: #fff; }
+.card-account-search svg { width: 18px; height: 18px; flex: 0 0 18px; fill: none; stroke: #6b8478; stroke-width: 1.7; }
+.card-account-menu .card-account-search input { width: 100%; min-width: 0; min-height: 34px; height: 34px; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px; box-shadow: none; background: #f4f8f6; color: #34443c; font: 400 13px/1.4 var(--font-body, sans-serif); }
+.card-account-menu .card-account-search input:focus { outline: none; border-color: #a4c4b6; background: #fff; box-shadow: 0 0 0 2px #0f766e0c; }
+.card-account-search input::placeholder { color: #76877e; }
+.card-account-empty { padding: 22px 12px; margin: 0; text-align: center; color: #728078; font-size: 13px; }
 .service-state-dot { flex: 0 0 7px; height: 7px; border-radius: 50%; }
 .service-state-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .service-state-chevron { flex: 0 0 6px; height: 6px; border-right: 1.5px solid #66776e; border-bottom: 1.5px solid #66776e; transform: translateY(-2px) rotate(45deg); margin-left: auto; }
@@ -20,3 +33,14 @@
 .service-state-check { color: var(--accent, #0f766e); visibility: hidden; }
 .service-state-option[aria-selected="true"] .service-state-check { visibility: visible; }
 .service-state-trigger .service-state-label, .service-state-menu .service-state-label, .service-state-menu .service-state-check { color: inherit; font: inherit; letter-spacing: normal; text-transform: none; }
+.service-save-review {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid #e4e7ec;
+  border-radius: 6px;
+  background: #f8fafc;
+  color: #475467;
+  font: 400 12px/1.5 var(--font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

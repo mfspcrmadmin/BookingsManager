@@ -1,3 +1,4 @@
+import { renderSpecialHandling, loadSpecialHandling, renderSpecialStatus } from "./booking-special-handling.js";
 import { getWidgetPermissions } from "./widget-permissions.js";
 import { renderBookingFinancial } from "./booking-financial.js";
 import { renderBookingOverview, loadOverviewConsortia } from "./booking-overview.js";
@@ -26,6 +27,7 @@ export function renderBookingSummary(elements, state) {
   const switchButtons = {
     basic: elements.summaryViewBasic,
     financial: elements.summaryViewFinancial,
+    special: elements.summaryViewSpecial,
     travelers: elements.summaryViewTravelers
   };
 
@@ -64,7 +66,8 @@ export function renderBookingSummary(elements, state) {
   elements.summaryBookingHero.innerHTML = "";
   elements.summaryContent.hidden = summaryView === "travelers";
   elements.summaryContent.innerHTML = summaryView === "travelers" ? "" : renderSummaryMainPanel(booking, summaryView);
-  void loadOverviewConsortia(elements.summaryContent, booking);
+  if (summaryView === "special") void loadSpecialHandling(elements.summaryContent, booking);
+  else void loadOverviewConsortia(elements.summaryContent, booking);
   if (elements.summaryTravelersView) {
     elements.summaryTravelersView.hidden = summaryView !== "travelers";
   }
@@ -531,6 +534,7 @@ function renderSummaryEmptyState() {
 }
 
 function renderSummaryMainPanel(booking, viewName) {
+  if (viewName === "special") return renderSpecialHandling(booking);
   if (viewName === "financial") {
     return renderFinancialSummaryView(booking);
   }
@@ -641,6 +645,7 @@ function buildWorkspaceContextItem(label, value) {
 }
 
 function renderBookingActionArea(elements, booking, state) {
+  renderSpecialStatus(elements, state, () => document.dispatchEvent(new CustomEvent("booking-open-wow")));
   if (!booking) {
     elements.actionEzusSyncAt.textContent = "-";
     if (elements.bookingTravelStatus) {

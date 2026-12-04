@@ -16,6 +16,8 @@ function setup(result) {
     extractFunctionPayload: value => value, getFunctionPayloadErrorDetails: value => value?.success === false ? value : null,
     buildFunctionPayloadError: value => new Error(value.message)
   });
+  context.saveCommunicationDraftChanges = (_, args) => context.crmExecuteFunction('comm_updatecommunicationdraft', args);
+  context.captureCommunicationBaseline = () => {}; // Baseline/merge is covered with the real helper in editing-recovery.
   vm.runInContext(handler, context);
   return { context, state, calls, errors, select: value => { selected = value; } };
 }
@@ -33,6 +35,25 @@ test('confirmed exact services close the editor', async () => {
   const f = setup({ success: true, service_ids: ['service'] });
   await f.context.onSaveCommunicationEdit({ preventDefault() {} });
   assert.equal(f.state.draftEditorOpen, false);
+});
+
+test('service changes instruct the user to regenerate after confirmed saving', async () => {
+  const f = setup({ success: true, service_ids: ['service'], requires_regeneration: true });
+  let notice;
+  f.context.setNotice = (_, value) => { notice = value; };
+  await f.context.onSaveCommunicationEdit({ preventDefault() {} });
+  assert.equal(f.state.draftEditorOpen, false);
+  assert.match(notice, /Regenerate the draft/);
+});
+
+test('repair requires an explicit current service before saving any email content', async () => {
+  const f = setup(null);
+  f.select({ communication_id: 'comm', draft_id: 'draft', service_links_valid: false });
+  f.state.draftEditorServiceIds = [];
+  await f.context.onSaveCommunicationEdit({ preventDefault() {} });
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.state.draftEditorOpen, true);
+  assert.match(f.errors.at(-1), /Select at least one current service/);
 });
 test('a changed communication cannot receive the original association save', async () => {
   const f = setup({ success: true, service_ids: ['service'] });

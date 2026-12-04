@@ -6,7 +6,7 @@ const { test } = require("node:test");
 const guard = fs.readFileSync(path.join(__dirname, "../app/js/blueprint-contact-agency.js"), "utf8")
   .replace(/^import .*;\r?\n/gm, "").replace(/export /g, "");
 const controller = fs.readFileSync(path.join(__dirname, "../app/js/booking-controller.js"), "utf8");
-const execution = controller.slice(controller.indexOf("async function executeBlueprintTransition("), controller.indexOf("async function onSyncEzusClick("));
+const execution = controller.slice(controller.indexOf("async function executeBlueprintTransition("), controller.indexOf("function setBlueprintTransitionButtonsBusy("));
 
 function setup() {
   const fixture = {
@@ -26,8 +26,8 @@ function setup() {
     },
     crmExecuteFunction: async (name, args) => { fixture.writes.push([name, args]); return { success: true }; },
     extractFunctionPayload: value => value,
-    getFunctionPayloadErrorDetails: () => null,
-    setError() {}, setNotice() {}, loadBookingWorkspace: async () => {}
+    getFunctionPayloadErrorDetails: () => null, getBlueprintFailureDetails: () => [],
+    setBlueprintTransitionButtonsBusy() {}, setError() {}, setNotice() {}, loadBookingWorkspace: async () => {}
   });
   vm.runInContext(guard + "\n" + execution, context);
   return { context, fixture, run: (name = "Create in Ezus") => context.executeBlueprintTransition({ id: "transition", name }, {}) };

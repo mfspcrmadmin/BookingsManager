@@ -29,6 +29,23 @@ export function excludeAutomaticMail(records, communications) {
     return communication.Execution_Mode !== "Automatic";
   });
 }
+export async function verifyMailCommunications(records, communications, bookingId, get = crmGetRecord) {
+  const verified = communications.slice();
+  const seen = new Set(verified.map(row => String(row.id)));
+  // CRM search indexing can lag behind draft creation. Read missing records
+  // directly under the current user's access before classifying their emails.
+  for (const record of records) {
+    const id = String(record.communication_id || "");
+    if (seen.has(id)) continue;
+    if (!/^\d+$/.test(id)) throw new Error("Communication access could not be verified. Refresh Emails.");
+    const row = await get("Communications", id);
+    assertCommunicationBooking(row, bookingId);
+    if (String(row.id) !== id || !Object.prototype.hasOwnProperty.call(row, "Execution_Mode")) throw new Error("Communication access could not be verified. Refresh Emails.");
+    verified.push(row);
+    seen.add(id);
+  }
+  return excludeAutomaticMail(records, verified);
+}
 export function notificationDate(row) { return row.Sent_At || row.Created_Time || ""; }
 export function automaticRows(rows) {
   return rows.filter(row => row.Execution_Mode === "Automatic").sort((a, b) => (Date.parse(notificationDate(b)) || 0) - (Date.parse(notificationDate(a)) || 0) || String(b.id).localeCompare(String(a.id)));

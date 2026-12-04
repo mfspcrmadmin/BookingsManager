@@ -91,9 +91,12 @@ input[type=checkbox]:not([role=switch]), input[type=radio] { accent-color: var(-
 .interface-feedback { position: fixed; z-index: 10050; right: 20px; bottom: 20px; width: min(460px, calc(100vw - 32px)); padding: 14px 44px 14px 16px; border: 1px solid #9ebeb0; border-left: 4px solid var(--accent); border-radius: 8px; background: #fff; box-shadow: 0 6px 24px #18372a26; color: var(--text); }
 .interface-feedback[data-kind=error] { border-color: #e9b7b2; border-left-color: var(--danger); }
 .interface-feedback p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 35dvh; overflow: auto; font-size: 13px; }
-.app-feedback-dialog.interface-feedback { inset: auto 20px 20px auto; margin: 0; text-align: left; max-height: 45dvh; }
+.app-feedback-dialog.interface-feedback { inset: auto 16px 16px auto; margin: 0; text-align: left; width: min(460px, calc(100vw - 32px)); min-width: 0; max-width: calc(100vw - 32px); max-height: 60dvh; overflow-x: hidden; overflow-y: auto; }
 .interface-feedback h3 { font-size: 14px; margin: 0 0 6px; }
-.interface-feedback button { position: absolute; right: 6px; top: 6px; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.interface-feedback > [data-feedback-close] { position: absolute; right: 6px; top: 6px; width: 30px; height: 30px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.interface-feedback .editing-recovery { min-width: 0; }
+.interface-feedback .editing-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.interface-feedback .editing-recovery-actions > button { position: static; width: auto; height: auto; max-width: 100%; white-space: normal; }
 .lookup-menu { position: fixed; inset: auto; margin: 0; padding: 8px; border: 1px solid #cbd6d0; border-radius: 8px; background: #fff; box-shadow: 0 6px 24px #18372a26; min-width: 0; }
 .lookup-menu input { width: 100%; min-height: 36px; font: 13px var(--font-body); padding: 8px; border: 1px solid #cbd6d0; border-radius: 6px; }
 .lookup-options { overflow: auto; max-height: 240px; margin-top: 6px; }

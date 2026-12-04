@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="./styles/booking-shell.css">
     <link rel="stylesheet" href="./styles/prepayment-form.css">
     <link rel="stylesheet" href="./styles/booking-overview.css">
+    <link rel="stylesheet" href="./styles/booking-special-handling.css">
     <link rel="stylesheet" href="./styles/booking-tags.css">
     <link rel="stylesheet" href="./styles/booking-financial.css">
     <link rel="stylesheet" href="./styles/booking-tasks.css">
@@ -93,31 +94,7 @@
         </aside>
 
         <section id="booking-main-shell" class="booking-main-shell is-empty-workspace">
-          <section id="search-results-card" class="card search-results-card" hidden>
-            <div class="card-header">
-              <h2>Search results</h2>
-              <span id="search-results-count" class="badge subtle">0 matches</span>
-            </div>
 
-            <div class="table-wrap">
-              <table class="services-table">
-                <thead>
-                  <tr>
-                    <th>MFSP</th>
-                    <th>Booking name</th>
-                    <th>Agency</th>
-                    <th>Stage</th>
-                    <th>Arrival</th>
-                  </tr>
-                </thead>
-                <tbody id="search-results-body">
-                  <tr>
-                    <td colspan="5" class="table-empty">No matching bookings yet.</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </section>
 
           <section class="booking-active-booking-area">
           <section class="booking-summary booking-summary--workspace">
@@ -188,6 +165,7 @@
                   </form>
                 </div>
               </article>
+              <div id="booking-special-status" class="booking-special-status"></div>
             </section>
           </section>
 
@@ -246,10 +224,37 @@
                 <button id="sync-travelers" class="button booking-action-button booking-admin-action" type="button">Sync Only Travelers</button>
                 <button id="sync-services" class="button booking-action-button booking-admin-action" type="button">Sync Only Services</button>
                 <button id="sync-contact" class="button booking-action-button booking-admin-action" type="button">Sync Contact</button>
+                <button id="recalculate-supplier-settlement" class="button booking-action-button booking-admin-action" type="button">Recalculate Supplier Settlement</button>
               </div>
             </details>
           </aside>
           </div>
+
+          <section id="search-results-card" class="card search-results-card" hidden>
+            <div class="card-header">
+              <h2>Search results</h2>
+              <span id="search-results-count" class="badge subtle">0 matches</span>
+            </div>
+
+            <div class="table-wrap">
+              <table class="services-table">
+                <thead>
+                  <tr>
+                    <th>MFSP</th>
+                    <th>Booking name</th>
+                    <th>Agency</th>
+                    <th>Stage</th>
+                    <th>Arrival</th>
+                  </tr>
+                </thead>
+                <tbody id="search-results-body">
+                  <tr>
+                    <td colspan="5" class="table-empty">No matching bookings yet.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
 
           <section class="booking-workspace-section">
             <div class="workspace-tabs-bar">
@@ -276,6 +281,7 @@
                   <button id="summary-view-basic" class="segmented-control-button is-active" type="button">Overview</button>
                   <button id="summary-view-financial" class="segmented-control-button" type="button">Financial</button>
                   <button id="summary-view-travelers" class="segmented-control-button" type="button">Travelers</button>
+                  <button id="summary-view-special" class="segmented-control-button" type="button">Special handling</button>
                 </div>
               </div>
 
@@ -399,6 +405,7 @@
                     <button id="save-service" class="button primary compact" type="submit" hidden>Update status</button>
                   </div>
                   <small class="save-behavior-hint">Status changes save immediately.</small>
+                  <div id="service-save-review" class="service-save-review" role="status" hidden></div>
                 </div>
 
                 <div class="service-edit-block">
@@ -653,6 +660,7 @@
                     </div>
                   </div>
                   <div id="mail-bulk-draft-actions" class="mail-bulk-draft-actions" hidden><input id="mail-select-all-drafts" class="draft-select-checkbox" type="checkbox" aria-label="Select all drafts" title="Select all drafts"><div class="mail-bulk-draft-buttons"><button id="mail-send-selected" class="button success compact" type="button" disabled>Send (0)</button><button id="mail-delete-selected" class="button danger compact" type="button" disabled>Delete (0)</button></div></div>
+                  <p id="mail-bulk-validation" class="mail-draft-warning-label mail-bulk-validation" role="status" hidden></p>
                   <div id="active-mail-list" class="mail-list"></div>
                 </section>
 

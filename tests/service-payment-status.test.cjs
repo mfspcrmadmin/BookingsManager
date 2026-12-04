@@ -84,7 +84,7 @@ test('service Status restores the saved value on failure and rejects duplicate s
     const errors = [];
     const context = vm.createContext({ state, elements: { fieldStatusEzus: select, fieldServiceNotes: { value: 'Original' } }, MODULES: { bookingServices: 'Booking_Services' },
       crmUpdateRecord: async () => { writes++; return new Promise(resolve => { finish = resolve; }); },
-      showLoading() {}, clearLoading() {}, renderServicesWorkspace() {}, playServiceStatusSavedFeedback() {}, applyStatusSelectAppearance() {}, setNotice() {}, setError: (_, message) => errors.push(message) });
+      showLoading() {}, clearLoading() {}, renderServicePaymentStatus() {}, renderServicesWorkspace() {}, playServiceStatusSavedFeedback() {}, applyStatusSelectAppearance() {}, setNotice() {}, setError: (_, message) => errors.push(message) });
     vm.runInContext(extract(read('services-controller.js'), 'onSaveService'), context);
     const first = context.onSaveService({ preventDefault() {} });
     await context.onSaveService({ preventDefault() {} });

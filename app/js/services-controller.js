@@ -1,6 +1,6 @@
 import { runBulkServiceStatus, bulkServiceStatusSummary } from "./bulk-service-status.js";
-import { recordEditLocks } from "./record-edit-locks.js";
-import { crmExecuteFunction, crmUpdateRecord, crmGetFields, crmGetRecord } from "./api.js";
+import { showServiceStatusProgress } from "./service-status-progress.js";
+import { crmExecuteFunction, crmUpdateRecord, crmGetFields, crmGetRecord, crmGetPendingServiceWrite } from "./api.js";
 import { startDraftLoading, stopDraftLoading } from "./draft-loading.js";
 import { MODULES, SERVICE_TABLE_COLUMNS, SERVICE_TABLE_COLUMNS_STORAGE_KEY } from "./constants.js";
 import { buildGroupedRows } from "./data.js";
@@ -53,8 +53,10 @@ export async function loadServicePaymentStatusOptions() {
 
 export async function onSelectedServicePaymentStatusChange() {
   const service = state.selectedService;
+  const bookingId = state.selectedBookingId, workspaceRequestId = state.bookingWorkspaceRequestId;
+  const isCurrent = () => state.selectedService === service && state.selectedBookingId === bookingId && state.bookingWorkspaceRequestId === workspaceRequestId;
   const value = elements.fieldPaymentStatus.value;
-  if (!service || state.servicePaymentStatusSaving || value === (service.Payment_Status ?? "") || !state.servicePaymentStatusOptions?.some(option => option.value === value)) return;
+  if (!service || state.syncingEzus || state.serviceLockLoading || state.serviceStatusSaving || state.bulkStatusSaving || state.servicePaymentStatusSaving || state.serviceUnconfirmedSaves?.[service.id] || value === (service.Payment_Status ?? "") || !state.servicePaymentStatusOptions?.some(option => option.value === value)) return;
   state.servicePaymentStatusSaving = true;
   renderServicePaymentStatus(elements, state);
   showLoading(elements, state, "Saving payment status...");
@@ -66,14 +68,22 @@ export async function onSelectedServicePaymentStatusChange() {
     service.Payment_Status = value;
     const current = state.services.find(item => item.id === service.id);
     if (current) current.Payment_Status = value;
+    if (!isCurrent()) return;
     renderServicesWorkspace();
     setNotice(elements, "");
   } catch (error) {
+    if (!isCurrent()) return;
+    if (error.resultUncertain === true) {
+      (state.serviceUnconfirmedSaves ||= {})[service.id] = error.pendingPayload || { id: service.id, Payment_Status: value };
+      if (elements.saveService) { elements.saveService.hidden = false; elements.saveService.textContent = 'Check save'; }
+    }
+    if (error.code === 'CRM_VERSION_CONFLICT') {
+      try { const fresh = await crmGetRecord(MODULES.bookingServices, service.id); if (fresh && String(fresh.id) === String(service.id)) Object.assign(service, fresh); } catch (_) { /* Reopening also reloads the baseline. */ }
+    }
     setError(elements, error.message || "Could not save payment status.");
   } finally {
     state.servicePaymentStatusSaving = false;
-    clearLoading(elements, state);
-    renderServicePaymentStatus(elements, state);
+    if (isCurrent()) { clearLoading(elements, state); renderServicePaymentStatus(elements, state); }
   }
 }
 
@@ -165,11 +175,16 @@ export function syncBulkStatusActionState() {
 }
 
 export function onSelectedServiceStatusChange() {
-  if (!state.selectedService || state.serviceStatusSaving || elements.fieldStatusEzus.value === state.selectedService.Status_EZUS || !elements.fieldStatusEzus.value) {
+  if (!state.selectedService || state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving || state.serviceUnconfirmedSaves?.[state.selectedService.id] || elements.fieldStatusEzus.value === state.selectedService.Status_EZUS || !elements.fieldStatusEzus.value) {
     return;
   }
 
   state.serviceStatusDraftValue = elements.fieldStatusEzus.value || "";
+  if (state.serviceSaveReviews?.[state.selectedService.id]) {
+    elements.saveService.hidden = false;
+    elements.saveService.textContent = 'Save reviewed changes';
+    return;
+  }
   onSaveService({ preventDefault: function () {} });
 }
 
@@ -457,19 +472,32 @@ function serviceRequiresOperationalManagement(service) {
 }
 
 export async function selectService(serviceId) {
-  if (state.serviceLockLoading) return;
+  if (state.serviceLockLoading || state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving) return;
   state.serviceLockLoading = true;
   const bookingId = state.selectedBookingId;
+  const workspaceRequestId = state.bookingWorkspaceRequestId;
+  const selectionRequestId = state.serviceSelectionRequestId = (state.serviceSelectionRequestId || 0) + 1;
+  const isCurrent = () => state.selectedBookingId === bookingId && state.bookingWorkspaceRequestId === workspaceRequestId && state.serviceSelectionRequestId === selectionRequestId;
   try {
-    if (state.serviceEditLeaseId !== serviceId) {
-      if (state.serviceEditLeaseId) await recordEditLocks.release(MODULES.bookingServices, state.serviceEditLeaseId);
-      state.serviceEditLeaseId = "";
-      await recordEditLocks.begin(MODULES.bookingServices, serviceId);
-      if (state.selectedBookingId !== bookingId) { await recordEditLocks.release(MODULES.bookingServices, serviceId); return; }
-      state.serviceEditLeaseId = serviceId;
-      globalThis.document?.querySelector?.("#services-workspace .detail-panel")?.setAttribute("data-edit-resource", MODULES.bookingServices + ":" + serviceId);
-      state.recordEditingLocksActive = true;
+    const previousId = state.serviceEditLeaseId || state.selectedService?.id;
+    if (state.selectedService && elements.fieldServiceNotes && elements.fieldServiceNotes.value !== String(state.selectedService.Service_Notes || '')) {
+      (state.serviceNoteBaselines ||= {})[state.selectedService.id] ??= String(state.selectedService.Service_Notes || '');
+      (state.serviceNoteDrafts ||= {})[state.selectedService.id] = elements.fieldServiceNotes.value;
     }
+    state.serviceEditLeaseId = '';
+    // Reading and typing do not reserve the service. Saving acquires its own short lease.
+    globalThis.document?.querySelector?.('#services-workspace .detail-panel')?.setAttribute('data-edit-resource', MODULES.bookingServices + ':' + serviceId);
+  const fresh = await crmGetRecord(MODULES.bookingServices, serviceId);
+  if (!isCurrent()) return;
+  if (!fresh || String(fresh.id) !== String(serviceId) || String(fresh.Booking?.id) !== String(bookingId)) throw new Error("The service could not be loaded for this booking. Try opening it again.");
+  const cached = state.services.find(service => String(service.id) === String(serviceId));
+  const draftNotes = state.serviceNoteDrafts?.[serviceId];
+  if (draftNotes !== undefined && draftNotes !== String(fresh.Service_Notes || '') && String(fresh.Service_Notes || '') !== state.serviceNoteBaselines?.[serviceId]) {
+    (state.serviceSaveReviews ||= {})[serviceId] = 'Current notes in CRM\n' + (fresh.Service_Notes || 'Not provided') + '\nYour entered notes are kept. Review them before saving.';
+  }
+  if (cached) Object.assign(cached, fresh);
+  const recovery = crmGetPendingServiceWrite(serviceId);
+  if (recovery) (state.serviceUnconfirmedSaves ||= {})[serviceId] = recovery;
   void loadServicePaymentStatusOptions();
   state.selectedServiceId = serviceId;
   state.selectedService = state.services.find(function (service) {
@@ -482,12 +510,25 @@ export async function selectService(serviceId) {
   state.selectedStep = state.selectedStepId ? state.stepIndex[state.selectedStepId] || null : null;
 
   renderServicesWorkspace();
-  } catch (error) { setError(elements, error.message); }
-  finally { state.serviceLockLoading = false; }
+  } catch (error) {
+    if (isCurrent()) {
+      if (state.serviceEditLeaseId === serviceId) state.serviceEditLeaseId = '';
+      setError(elements, error.message);
+    }
+  }
+  finally { if (isCurrent()) { state.serviceLockLoading = false; state.serviceAcquiringId = ''; } }
 }
 
 export function closeServiceDetails() {
-  if (state.serviceEditLeaseId) void recordEditLocks.release(MODULES.bookingServices, state.serviceEditLeaseId).catch(() => {});
+  if (state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving) return;
+  if (!state.serviceUnconfirmedSaves?.[state.selectedService?.id]) {
+    delete state.serviceNoteDrafts?.[state.selectedService?.id];
+    delete state.serviceNoteBaselines?.[state.selectedService?.id];
+    delete state.serviceSaveReviews?.[state.selectedService?.id];
+  }
+  state.serviceSelectionRequestId = (state.serviceSelectionRequestId || 0) + 1;
+  state.serviceLockLoading = false;
+  state.serviceAcquiringId = '';
   state.serviceEditLeaseId = "";
   state.selectedServiceId = "";
   state.selectedService = null;
@@ -500,6 +541,15 @@ export function closeServiceDetails() {
 }
 
 export function selectStep(stepId, rawStepId) {
+  if (state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving) return;
+  if (state.selectedService && elements.fieldServiceNotes && elements.fieldServiceNotes.value !== String(state.selectedService.Service_Notes || '')) {
+    (state.serviceNoteBaselines ||= {})[state.selectedService.id] ??= String(state.selectedService.Service_Notes || '');
+    (state.serviceNoteDrafts ||= {})[state.selectedService.id] = elements.fieldServiceNotes.value;
+  }
+  state.serviceSelectionRequestId = (state.serviceSelectionRequestId || 0) + 1;
+  state.serviceLockLoading = false;
+  state.serviceAcquiringId = '';
+  state.serviceEditLeaseId = '';
   state.selectedStepId = rawStepId || stepId || "";
   state.selectedStep = stepId ? state.stepIndex[stepId] || null : null;
   state.selectedServiceId = "";
@@ -511,28 +561,58 @@ export function selectStep(stepId, rawStepId) {
 }
 
 export async function onApplyBulkStatus() {
-  if (state.bulkStatusSaving || state.syncingEzus) return;
+  if (state.bulkStatusSaving || state.syncingEzus || state.serviceStatusSaving || state.servicePaymentStatusSaving || state.serviceLockLoading) return;
+  if (state.selectedService && elements.fieldServiceNotes && elements.fieldServiceNotes.value !== String(state.selectedService.Service_Notes || '')) {
+    (state.serviceNoteBaselines ||= {})[state.selectedService.id] ??= String(state.selectedService.Service_Notes || '');
+    (state.serviceNoteDrafts ||= {})[state.selectedService.id] = elements.fieldServiceNotes.value;
+  }
   const selectedIds = Object.keys(state.selectedServiceIds).filter(id => state.selectedServiceIds[id]);
   const nextStatus = elements.bulkStatusEzus.value;
   const bookingId = String(state.selectedBookingId || "");
   const workspaceRequestId = state.bookingWorkspaceRequestId;
   const isCurrent = () => String(state.selectedBookingId || "") === bookingId && state.bookingWorkspaceRequestId === workspaceRequestId;
   if (!selectedIds.length || !nextStatus || !bookingId) return;
+  const serviceSnapshots = new Map(state.services.map(service => [String(service.id), { ...service }]));
   state.bulkStatusSaving = true;
-  showLoading(elements, state, "Updating selected services...");
+  closeBulkActionMenus();
+  renderServicesWorkspace();
+  syncBulkStatusActionState();
+  showServiceStatusProgress("Updating " + selectedIds.length + " services. Keep this widget open.");
+  const displayed = new Set();
   try {
     const operation = await runBulkServiceStatus({
       userId: state.currentUserId, bookingId, serviceIds: selectedIds, target: nextStatus,
       storage: window.sessionStorage, isCurrent,
-      read: id => crmGetRecord(MODULES.bookingServices, id),
-      update: (id, target) => crmUpdateRecord(MODULES.bookingServices, { id, Status_EZUS: target })
+      read: (id, { recovery } = {}) => !recovery && serviceSnapshots.has(id) ? serviceSnapshots.get(id) : crmGetRecord(MODULES.bookingServices, id),
+      update: (id, target, record) => crmUpdateRecord(MODULES.bookingServices, { id, Status_EZUS: target }, { expectedRecord: record, simpleServiceStatus: true }),
+      reconcile: (id, target, record) => crmUpdateRecord(MODULES.bookingServices, { id, Status_EZUS: target }, { expectedRecord: record, reconcileOnly: true, simpleServiceStatus: true }),
+      onProgress: (operation, { activeServiceId = '' } = {}) => {
+        showServiceStatusProgress("Updating services to " + nextStatus + ". " + bulkServiceStatusSummary(operation));
+        if (!isCurrent()) return;
+        const activeRow = operation.rows.find(row => row.id === activeServiceId);
+        const nextActiveId = activeRow && !['confirmed', 'failed'].includes(activeRow.status) ? activeServiceId : '';
+        let changed = state.bulkStatusActiveServiceId !== nextActiveId;
+        state.bulkStatusActiveServiceId = nextActiveId;
+        for (const row of operation.rows) {
+          if (row.status !== 'confirmed' || displayed.has(row.id)) continue;
+          displayed.add(row.id);
+          const service = state.services.find(record => String(record.id) === row.id);
+          if (service) { service.Status_EZUS = operation.target; service.Modified_Time = row.modifiedTime || ''; }
+          if (String(state.selectedService?.id) === row.id) { state.selectedService.Status_EZUS = operation.target; state.selectedService.Modified_Time = row.modifiedTime || ''; }
+          delete state.selectedServiceIds[row.id];
+          changed = true;
+        }
+        if (changed) renderServicesWorkspace();
+      }
     });
+    showServiceStatusProgress(bulkServiceStatusSummary(operation) + (operation.complete ? '' : ' Update stopped. Return to this booking to review pending services.'), { busy: false });
     if (!isCurrent()) return;
     const pending = {};
     for (const row of operation.rows) {
       if (row.status === "confirmed") {
         const service = state.services.find(record => String(record.id) === row.id);
-        if (service) service.Status_EZUS = operation.target;
+        if (service) { service.Status_EZUS = operation.target; service.Modified_Time = row.modifiedTime || ''; }
+        if (String(state.selectedService?.id) === row.id) { state.selectedService.Status_EZUS = operation.target; state.selectedService.Modified_Time = row.modifiedTime || ''; }
       } else pending[row.id] = true;
     }
     state.selectedServiceIds = pending;
@@ -540,15 +620,16 @@ export async function onApplyBulkStatus() {
     const summary = bulkServiceStatusSummary(operation);
     if (operation.complete) {
       closeBulkActionMenus();
-      setNotice(elements, summary);
     } else {
       setError(elements, summary + " Confirmed services will not be repeated. Apply again to retry rejected saves and check unconfirmed saves. " + operation.rows.filter(row => row.status !== "confirmed").map(row => row.id + ": " + row.message).join(" "));
     }
   } catch (error) {
+    showServiceStatusProgress(error.message || "Could not update the selected services.", { busy: false });
     if (isCurrent()) setError(elements, error.message || "Could not update the selected services.");
   } finally {
     state.bulkStatusSaving = false;
-    if (isCurrent()) { clearLoading(elements, state); syncBulkStatusActionState(); }
+    state.bulkStatusActiveServiceId = '';
+    if (isCurrent()) { renderServicesWorkspace(); syncBulkStatusActionState(); }
   }
 }
 
@@ -662,23 +743,29 @@ function closeCreateDraftModal() {
 export async function onSaveService(event) {
   event.preventDefault();
 
-  if (!state.selectedService || state.serviceStatusSaving) {
+  if (!state.selectedService || state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving || state.serviceLockLoading || state.syncingEzus) {
     return;
   }
 
   const service = state.selectedService;
+  const bookingId = state.selectedBookingId, workspaceRequestId = state.bookingWorkspaceRequestId;
+  const isCurrent = () => state.selectedService === service && state.selectedBookingId === bookingId && state.bookingWorkspaceRequestId === workspaceRequestId;
   state.serviceStatusSaving = true;
   elements.fieldStatusEzus.dataset.saving = "true";
   showLoading(elements, state, "Saving booking service...");
 
-  const payload = {
+  const recoveryPayload = state.serviceUnconfirmedSaves?.[service.id];
+  const payload = recoveryPayload || {
     id: service.id,
     ...(elements.fieldStatusEzus.value ? { Status_EZUS: elements.fieldStatusEzus.value } : {}),
-    Service_Notes: elements.fieldServiceNotes.value
+    ...(elements.fieldServiceNotes.value !== String(service.Service_Notes || '') ? { Service_Notes: elements.fieldServiceNotes.value } : {})
   };
 
   try {
-    const result = await crmUpdateRecord(MODULES.bookingServices, payload, { expectedRecord: service });
+    const result = await crmUpdateRecord(MODULES.bookingServices, payload, {
+      expectedRecord: service, reconcileOnly: Boolean(recoveryPayload),
+      simpleServiceStatus: typeof payload.Status_EZUS === 'string' && Object.keys(payload).every(key => ['id', 'Status_EZUS'].includes(key))
+    });
     const status = String(result.status || result.code || "").toLowerCase();
 
     if (status !== "success") {
@@ -686,32 +773,70 @@ export async function onSaveService(event) {
     }
 
     if (payload.Status_EZUS !== undefined) service.Status_EZUS = payload.Status_EZUS;
-    service.Service_Notes = payload.Service_Notes;
+    if (payload.Payment_Status !== undefined) service.Payment_Status = payload.Payment_Status;
+    if (payload.Service_Notes !== undefined) service.Service_Notes = payload.Service_Notes;
+    delete state.serviceUnconfirmedSaves?.[service.id];
+    delete state.serviceNoteDrafts?.[service.id];
+    delete state.serviceNoteBaselines?.[service.id];
+    delete state.serviceSaveReviews?.[service.id];
+    if (!isCurrent()) return;
+    if (elements.serviceSaveReview) elements.serviceSaveReview.hidden = true;
+    if (elements.saveService) { elements.saveService.hidden = true; elements.saveService.textContent = 'Update status'; }
     state.serviceStatusDraftValue = "";
 
     renderServicesWorkspace();
     playServiceStatusSavedFeedback();
     setNotice(elements, "");
   } catch (error) {
-    state.serviceStatusDraftValue = error.code === "CRM_VERSION_CONFLICT" ? payload.Status_EZUS || "" : "";
-    if (state.selectedService === service && error.code !== "CRM_VERSION_CONFLICT") {
+    if (!isCurrent()) return;
+    if (payload.Service_Notes !== undefined) {
+      (state.serviceNoteBaselines ||= {})[service.id] ??= String(service.Service_Notes || '');
+      (state.serviceNoteDrafts ||= {})[service.id] = payload.Service_Notes;
+    }
+    if (error.resultUncertain === true) {
+      (state.serviceUnconfirmedSaves ||= {})[service.id] = error.pendingPayload || payload;
+      if (elements.saveService) { elements.saveService.hidden = false; elements.saveService.textContent = 'Check save'; }
+    }
+    if (error.code === 'CRM_RECOVERY_NOT_SAVED') {
+      delete state.serviceUnconfirmedSaves?.[service.id];
+      if (elements.saveService) { elements.saveService.hidden = true; elements.saveService.textContent = 'Update status'; }
+    }
+    if (error.code === 'CRM_VERSION_CONFLICT') {
+      if (recoveryPayload) delete state.serviceUnconfirmedSaves?.[service.id];
+      try { const fresh = await crmGetRecord(MODULES.bookingServices, service.id); if (fresh && String(fresh.id) === String(service.id)) Object.assign(service, fresh); } catch (_) { /* Keep the draft for review. */ }
+      if (!isCurrent()) return;
+      if (elements.serviceSaveReview) {
+        elements.serviceSaveReview.textContent = 'Current values in CRM\nStatus: ' + (service.Status_EZUS || 'Not provided') + '\nNotes: ' + (service.Service_Notes || 'Not provided') + '\nYour entered values are kept. Review them before saving.';
+        (state.serviceSaveReviews ||= {})[service.id] = elements.serviceSaveReview.textContent;
+        elements.serviceSaveReview.hidden = false;
+      }
+    }
+    state.serviceStatusDraftValue = error.code === "CRM_VERSION_CONFLICT" || error.code === 'CRM_RECOVERY_NOT_SAVED' || error.resultUncertain === true ? payload.Status_EZUS || "" : "";
+    if (elements.saveService && error.code === 'CRM_VERSION_CONFLICT') { elements.saveService.hidden = false; elements.saveService.textContent = 'Save reviewed changes'; }
+    if (state.selectedService === service && error.code !== "CRM_VERSION_CONFLICT" && error.resultUncertain !== true) {
       elements.fieldStatusEzus.value = service.Status_EZUS || "-None-";
       applyStatusSelectAppearance(elements.fieldStatusEzus, elements.fieldStatusEzus.value);
     }
     setError(elements, error.message || "Could not save the booking service.");
   } finally {
     state.serviceStatusSaving = false;
-    elements.fieldStatusEzus.dataset.saving = "false";
-    clearLoading(elements, state);
+    if (isCurrent()) {
+      elements.fieldStatusEzus.dataset.saving = "false";
+      clearLoading(elements, state);
+      renderServicePaymentStatus(elements, state);
+    }
   }
 }
 
 export async function onUpdateServiceNotes() {
-  if (!state.selectedService) {
+  if (!state.selectedService || state.syncingEzus || state.serviceLockLoading || state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving || state.serviceUnconfirmedSaves?.[state.selectedService.id]) {
     return;
   }
 
   const service = state.selectedService;
+  const bookingId = state.selectedBookingId, workspaceRequestId = state.bookingWorkspaceRequestId;
+  const isCurrent = () => state.selectedService === service && state.selectedBookingId === bookingId && state.bookingWorkspaceRequestId === workspaceRequestId;
+  state.serviceStatusSaving = true;
   const notes = elements.fieldServiceNotes.value;
   showLoading(elements, state, "Updating service notes...");
 
@@ -727,13 +852,33 @@ export async function onUpdateServiceNotes() {
     }
 
     service.Service_Notes = notes;
-    if (state.selectedService !== service) return;
+    delete state.serviceNoteDrafts?.[service.id];
+    delete state.serviceNoteBaselines?.[service.id];
+    delete state.serviceSaveReviews?.[service.id];
+    if (!isCurrent()) return;
+    if (elements.serviceSaveReview) elements.serviceSaveReview.hidden = true;
     renderServicesWorkspace();
     setNotice(elements, "");
   } catch (error) {
+    if (!isCurrent()) return;
+    (state.serviceNoteDrafts ||= {})[service.id] = notes;
+    (state.serviceNoteBaselines ||= {})[service.id] ??= String(service.Service_Notes || '');
+    if (error.resultUncertain === true) {
+      (state.serviceUnconfirmedSaves ||= {})[service.id] = error.pendingPayload || { id: service.id, Service_Notes: notes };
+      if (elements.saveService) { elements.saveService.hidden = false; elements.saveService.textContent = 'Check save'; }
+    }
+    if (error.code === 'CRM_VERSION_CONFLICT') {
+      try { const fresh = await crmGetRecord(MODULES.bookingServices, service.id); if (fresh && String(fresh.id) === String(service.id)) Object.assign(service, fresh); } catch (_) { /* Reopening reloads the baseline. */ }
+      if (isCurrent() && elements.serviceSaveReview) {
+        elements.serviceSaveReview.textContent = 'Current notes in CRM\n' + (service.Service_Notes || 'Not provided') + '\nYour entered notes are kept. Review them before saving.';
+        (state.serviceSaveReviews ||= {})[service.id] = elements.serviceSaveReview.textContent;
+        elements.serviceSaveReview.hidden = false;
+      }
+    }
     setError(elements, error.message || "Could not update service notes.");
   } finally {
-    clearLoading(elements, state);
+    state.serviceStatusSaving = false;
+    if (isCurrent()) clearLoading(elements, state);
   }
 }
 

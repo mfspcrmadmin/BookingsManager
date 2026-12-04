@@ -81,7 +81,7 @@ test("successful sync from Create draft only closes progress and clears selectio
   const { context } = setup();
   const notices = [];
   let closed = false;
-  context.state.selectedBooking = { id: "booking-1", Ezus_Project_ID: "ezus-1" };
+  context.state.selectedBooking = { id: "booking-1", Ezus_Project_ID: "12345678-1234-1234-1234-123456789abc" };
   context.setButtonsDisabled = () => {};
   context.setError = (_, message) => { assert.equal(message, ""); };
   context.setNotice = (_, message, options) => notices.push({ message, options });

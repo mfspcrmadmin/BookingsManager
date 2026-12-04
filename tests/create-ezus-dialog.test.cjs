@@ -14,13 +14,13 @@ const extract = (text, name) => {
 const values = { referencePrefix: "MFSP", Deal_Name: "Summer trip", Account_Name: { id: "client" }, Contact_Name: { id: "contact" }, Arrival_Date: "2026-07-12", Departure_Date: "2026-07-20", Travellers_Number: "3" };
 function setup() {
   const calls = [];
-  const fixture = { client: { id: "client" }, contact: { id: "contact", Account_Name: { id: "client" } }, booking: { id: "booking" }, result: { code: "SUCCESS", status: "success" } };
-  const context = vm.createContext({ recordEditLocks: require("./helpers/record-edit-locks.cjs"),
+  const fixture = { client: { id: "client" }, contact: { id: "contact", Account_Name: { id: "client" } }, booking: { id: "booking" }, result: { code: "SUCCESS", status: "success" }, persistUpdates: true };
+  const context = vm.createContext({ window: { setTimeout, clearTimeout }, recordEditLocks: require("./helpers/record-edit-locks.cjs"),
     initializeEzusDateRange: () => () => {},
     crmGetRecord: async (module, id) => { calls.push(["read", module, id]); return module === "Deals" ? fixture.booking : module === "Accounts" ? fixture.client : fixture.contact; },
-    crmUpdateRecord: async (module, data) => { calls.push(["update", module, data]); return fixture.result; }
+    crmUpdateRecord: async (module, data) => { calls.push(["update", module, data]); if (fixture.persistUpdates && fixture.result.code === "SUCCESS") Object.assign(fixture.booking, data); return fixture.result; }
   });
-  vm.runInContext(source + "\n" + extract(read("blueprint-contact-agency.js"), "isCreateEzusTransition"), context);
+  vm.runInContext(read("booking-dates.js").replace(/^export /gm, "") + "\n" + source + "\n" + extract(controller, "withTimeout") + "\n" + extract(read("blueprint-contact-agency.js"), "isCreateEzusTransition"), context);
   return { context, calls, fixture };
 }
 
@@ -384,7 +384,37 @@ test("continues without a prefix field in CRM and retains the selected function 
   const { context, calls } = setup();
   const result = await context.saveEzusBookingDetails("booking", { ...values, referencePrefix: "MFAD" }, () => {});
   assert.equal(result.referencePrefix, "MFAD");
-  assert.equal(calls.some(call => call[0] === "read" && call[1] === "Deals"), false);
+  assert.equal(calls.filter(call => call[0] === "read" && call[1] === "Deals").length, 1);
+  assert.equal("referencePrefix" in calls.find(call => call[0] === "update")[2], false);
+});
+
+test("a successful save acknowledgement cannot create a project when CRM did not retain the dates", async () => {
+  for (const persisted of [
+    { Arrival_Date: null, Departure_Date: values.Departure_Date },
+    { Arrival_Date: values.Arrival_Date, Departure_Date: null },
+    { Arrival_Date: '2026-02-30', Departure_Date: values.Departure_Date },
+    { Arrival_Date: '2026-07-13', Departure_Date: values.Departure_Date }
+  ]) {
+    const { context, fixture, calls } = setup();
+    fixture.persistUpdates = false;
+    fixture.booking = { id: 'booking', ...persisted };
+    await assert.rejects(context.saveEzusBookingDetails('booking', values, () => {}), error => error.stage === 'validate_dates' && error.requires_input === true);
+    assert.equal(calls.filter(call => call[0] === 'update').length, 1);
+    assert.equal(calls.filter(call => call[0] === 'read' && call[1] === 'Deals').length, 1);
+  }
+});
+
+test("a persisted-date validation error restores the editable creation form and field feedback", async () => {
+  const f = await resultDialog(async () => { throw Object.assign(new Error('Enter the arrival date in the booking details before continuing.'), { field: 'Arrival_Date', stage: 'validate_dates', requires_input: true }); });
+  await f.submit();
+  assert.equal(f.controls.fieldset.hidden, false);
+  assert.equal(f.controls.fieldset.disabled, false);
+  assert.equal(f.controls['[type="submit"]'].hidden, false);
+  assert.equal(f.controls['[type="submit"]'].disabled, false);
+  assert.equal(f.controls['[data-spinner]'].hidden, true);
+  assert.equal(f.fields.Arrival_Date['aria-invalid'], 'true');
+  assert.equal(f.controls['[data-error-title]'].textContent, 'Complete the booking dates');
+  assert.doesNotMatch(f.controls['[data-error]'].textContent, /Pending operations|YYYY-MM-DD/);
 });
 
 test("passes the selected prefix and only confirms the matching final reference", async () => {

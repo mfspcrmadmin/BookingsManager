@@ -13,6 +13,11 @@ function setup(profile) {
     MODULES: { bookings: "Deals", userRelationships: "User_Relationships" },
     escapeHtml: value => String(value).replaceAll("<", "&lt;"), setTimeout, clearTimeout,
     crmGetRecord: async () => record,
+    crmUpdateRecord: async (module, payload, options) => {
+      assert.equal(options.expectedRecord, record);
+      const request = { Entity: module, APIData: payload, Trigger: options.trigger };
+      writes.push(request); Object.assign(record, payload); return { code: 'SUCCESS' };
+    },
     ZOHO: { CRM: { API: { updateRecord: async payload => { writes.push(payload); Object.assign(record, payload.APIData); return { data: [{ code: "SUCCESS" }] }; } } } }
   });
   require("./helpers/widget-permissions.cjs").load(context);

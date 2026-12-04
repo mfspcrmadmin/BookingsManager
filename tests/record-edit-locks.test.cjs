@@ -281,3 +281,41 @@ test('availability after lease loss never restores permission to save stale form
   await assert.rejects(client.write('Tasks', '1', () => saves++), /lost its editing lock/);
   assert.equal(saves, 0); assert.equal(s.rows.size, 0);
 });
+test('guarded writes automatically recover an expired technical reservation without replaying business writes', async () => {
+  const s = server(), locks = s.client();
+  await locks.begin('Booking_Services', '1'); s.expire();
+  let saves = 0;
+  await locks.write('Booking_Services', '1', async () => { saves++; }, { recover: true });
+  assert.equal(saves, 1);
+  await locks.release('Booking_Services', '1');
+});
+test('automatic recovery never takes over another user active reservation', async () => {
+  const s = server(), old = s.client(), current = s.client();
+  await old.begin('Booking_Services', '1'); s.expire(); await current.begin('Booking_Services', '1');
+  let saves = 0;
+  await assert.rejects(old.write('Booking_Services', '1', () => { saves++; }, { recover: true }), error => error.locked === true);
+  assert.equal(saves, 0); await current.check('Booking_Services', '1');
+});
+test('one lost renewal response reconnects before a guarded save and keeps the editor open', async () => {
+  const s = server(); let failOnce = true;
+  const context = vm.createContext({}); vm.runInContext(source, context);
+  const locks = context.createRecordEditLocks({ token: () => 'owner', execute: async args => {
+    const result = await s.execute(args);
+    if (args.action === 'renew' && failOnce) { failOnce = false; throw new Error('Lost renewal response'); }
+    return result;
+  } });
+  await locks.begin('Deals', '1');
+  let saves = 0; await locks.write('Deals', '1', () => { saves++; }, { recover: true });
+  assert.equal(saves, 1); await locks.check('Deals', '1');
+});
+test('configured runtime reconciles a lost acquire response using the same nonce before opening an editor', async () => {
+  const s = server(), context = vm.createContext({}); vm.runInContext(source, context);
+  let loseOnce = true, tokens = 0;
+  const locks = context.createRecordEditLocks({ recoverAcquire: true, token: () => 'token-' + (++tokens), execute: async args => {
+    const result = await s.execute(args);
+    if (args.action === 'acquire_active' && loseOnce) { loseOnce = false; throw new Error('Response lost'); }
+    return result;
+  } });
+  await locks.begin('Deals', '1'); await locks.check('Deals', '1');
+  assert.equal(tokens, 1); assert.equal(s.rows.size, 1);
+});

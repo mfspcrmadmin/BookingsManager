@@ -1,12 +1,12 @@
+import { mergeCommunicationChanges } from "./communication-edit-merge.js";
 import { simplifyErrorMessage } from "./app-feedback.js";
 import { ensureActiveCreatorReports } from "./creator-booking-reports.js";
 import { initializePaymentTableSorting } from "./payment-table-sorting.js";
 import { openWorkdriveFolderDialog } from "./workdrive-folder-dialog.js";
-import { createAutomaticNotificationsController, loadBookingCommunications, excludeAutomaticMail } from "./automatic-notifications.js";
+import { createAutomaticNotificationsController, loadBookingCommunications, verifyMailCommunications, assertCommunicationBooking } from "./automatic-notifications.js";
 import { resolveWidgetRelationship, getWidgetPermissions } from "./widget-permissions.js";
 import { createWorkflowRecovery } from "./workflow-recovery.js";
 import { copyOverviewEmail } from "./booking-overview.js";
-import { recordEditLocks } from "./record-edit-locks.js";
 import { copyBookingUrl } from "./booking-url.js";
 import { loadUserBlueprint, assertUserBlueprintTransition, applyBlueprintTransitionColors, applyBlueprintStageColor } from "./blueprint-permissions.js";
 import { openCardPurchaseManagement, openCardPurchaseDeletion } from "./card-purchase-management.js";
@@ -173,6 +173,18 @@ const operationRecovery = createWorkflowRecovery({
     if (!canLeaveBookingWorkspace()) throw new Error("Save or cancel your pending changes before resuming this operation.");
     assertEzusSyncEditsSaved(state, elements, bookingId);
   },
+  continueNative: async (bookingId, recovery) => {
+    if (String(state.selectedBookingId) !== bookingId) throw new Error("The selected booking changed.");
+    const workspaceId = state.bookingWorkspaceRequestId;
+    const blueprint = await loadBookingBlueprintForBooking(bookingId, false);
+    if (String(state.selectedBookingId) !== bookingId || state.bookingWorkspaceRequestId !== workspaceId) throw new Error("The selected booking changed.");
+    if (blueprint?.processInfo?.field_value === "Quotation") return { success: true, message: "Quotation already confirmed in CRM." };
+    if (blueprint?.processInfo?.field_value !== "Request Qualified") throw new Error("The booking changed stage. No transition was repeated.");
+    const transition = blueprint?.transitions?.find(item => String(item.id) === String(recovery.transition_id || "616617000135728037"));
+    if (!transition) throw new Error("Quotation is not currently available for your user. Refresh the booking workflow.");
+    await executeBlueprintTransition(transition, {}, bookingId);
+    return { success: true, message: "Quotation confirmed in CRM." };
+  },
   refresh: bookingId => String(state.selectedBookingId) === bookingId
     ? loadBookingWorkspace(bookingId, { preserveSelection: true, protectPendingEdits: true, throwOnError: true, refreshTravelers: true }) : false,
   report: (message, isError) => isError ? setError(elements, message) : setNotice(elements, message)
@@ -218,6 +230,7 @@ function bindEvents() {
     onRunAdminEzusSync("services", "Services");
   });
   elements.syncContact.addEventListener("click", onSyncContactToEzus);
+  elements.recalculateSupplierSettlement?.addEventListener("click", onRecalculateSupplierSettlement);
   elements.openBookingReportDialog.addEventListener("click", onOpenBookingReportDialog);
   elements.createPaymentRequest.addEventListener("click", onCreatePaymentRequestClick);
   elements.bookingReportDialogBackdrop.addEventListener("click", onCloseBookingReportDialog);
@@ -340,6 +353,14 @@ function bindEvents() {
     const button = event.target.closest("[data-communication-edit]");
     if (button && state.selectedBooking) openBookingCommunicationEditor(state, button.dataset.communicationEdit, () => renderBookingSummary(elements, state));
   });
+  elements.summaryViewSpecial?.addEventListener("click", () => setSummaryView("special"));
+  document.addEventListener("booking-open-wow", () => {
+    void switchTab("booking");
+    setSummaryView("special");
+    const block = elements.summaryContent.querySelector("[data-wow-block]");
+    block?.scrollIntoView({ block: "nearest" });
+    block?.focus({ preventScroll: true });
+  });
   elements.summaryViewBasic.addEventListener("click", function () {
     setSummaryView("basic");
   });
@@ -453,6 +474,12 @@ function bindEvents() {
   });
   elements.mailEditServiceSearch.addEventListener("change", onCommunicationServiceAdd);
   elements.mailEditServicesList.addEventListener("click", onCommunicationServiceRemove);
+  elements.mailServicesIncluded?.addEventListener("click", event => {
+    if (event.target.closest("[data-review-communication-services]")) {
+      event.preventDefault();
+      void onEditCommunicationClick();
+    }
+  });
   elements.mailSendModalClose.addEventListener("click", closeSendModal);
   elements.mailRecoverCrm?.addEventListener("click", () => recoverCommunicationCrmUpdates(false));
   elements.mailSendRecoverCrm?.addEventListener("click", () => recoverCommunicationCrmUpdates(true));
@@ -521,6 +548,12 @@ function bindEvents() {
   elements.closeServiceDetails.addEventListener("click", closeServiceDetails);
   elements.bulkStatusEzus.addEventListener("change", syncBulkStatusActionState);
   elements.fieldStatusEzus.addEventListener("change", onSelectedServiceStatusChange);
+  elements.fieldServiceNotes.addEventListener("input", () => {
+    if (state.selectedService) {
+      (state.serviceNoteBaselines ||= {})[state.selectedService.id] ??= String(state.selectedService.Service_Notes || '');
+      (state.serviceNoteDrafts ||= {})[state.selectedService.id] = elements.fieldServiceNotes.value;
+    }
+  });
   elements.fieldPaymentStatus.addEventListener("change", onSelectedServicePaymentStatusChange);
   elements.updateServiceNotes.addEventListener("click", onUpdateServiceNotes);
   elements.serviceDetailTabBasic.addEventListener("click", function () {
@@ -655,7 +688,7 @@ async function waitForAxusItineraryLink(bookingId, payload) {
   }
 
   elements.axusItineraryDialogTitle.textContent = "Preparing itinerary";
-  elements.axusItineraryDialogMessage.textContent = "AXUS is generating the itinerary linkâ€¦";
+  elements.axusItineraryDialogMessage.textContent = "AXUS is generating the itinerary link...";
 
   for (let attempt = 0; attempt < AXUS_ITINERARY_SYNC_ATTEMPTS; attempt += 1) {
     await wait(AXUS_ITINERARY_SYNC_INTERVAL_MS);
@@ -701,7 +734,7 @@ function showAxusItineraryDialog() {
   elements.axusItinerarySpinner.hidden = false;
   elements.axusItineraryDialogEyebrow.textContent = "AXUS itinerary";
   elements.axusItineraryDialogTitle.textContent = "Creating itinerary";
-  elements.axusItineraryDialogMessage.textContent = "Creating the AXUS itineraryâ€¦";
+  elements.axusItineraryDialogMessage.textContent = "Creating the AXUS itinerary...";
   elements.axusItineraryDialogActions.hidden = true;
 }
 
@@ -933,7 +966,7 @@ function openBookingWorkdriveCreation() {
 
 function clearActiveBookingWorkspace() {
   globalThis.dispatchEvent?.(new CustomEvent("record-edit-lock-clear"));
-  if (state.recordEditingLocksActive) void recordEditLocks.releaseAll();
+  // Navigation must not release reservations owned by an in-flight operation.
   state.recordEditingLocksActive = false;
   state.serviceEditLeaseId = "";
   state.bookingSearchRequestId = (state.bookingSearchRequestId || 0) + 1;
@@ -982,6 +1015,8 @@ function clearActiveBookingWorkspace() {
   state.emailDrafts = [];
   state.selectedDraftRecordId = "";
   state.mailContentByKey = {};
+  state.bookingEmailsLoad = null;
+  state.mailDetailLoads = {};
   state.mailViewerLoadingKey = "";
   state.mailViewerError = "";
   state.mailViewerErrorKey = "";
@@ -1306,10 +1341,10 @@ async function onRegenerateDraftClick() {
       return String(record && record.communication_id || "") === communicationId;
     });
     if (regeneratedRecord) {
-      const regeneratedDraftId = String(regeneratedRecord.draft_id || regeneratedRecord.id || "").trim();
+      const regeneratedDraftId = String(regeneratedRecord.id || "").trim();
       if (regeneratedDraftId) {
         state.selectedDraftRecordId = regeneratedDraftId;
-        state.mailContentByKey[getMailCacheKey("drafts", regeneratedDraftId)] = Object.assign({}, regeneratedRecord);
+        await ensureSelectedMailContentLoaded("drafts", regeneratedDraftId);
       }
     }
 
@@ -1383,7 +1418,7 @@ async function deleteDraftBatch(batch) {
   try {
     for (const draft of batch.drafts) {
       if (String(state.selectedBookingId) !== batch.bookingId) throw new Error("Booking changed. Remaining drafts were not deleted.");
-      showSendModal("Deleting draft " + (deletedCount + 1) + " of " + batch.drafts.length + "â€¦", false);
+      showSendModal("Deleting draft " + (deletedCount + 1) + " of " + batch.drafts.length + "...", false);
       if (!deleted.has(draft.communicationId)) {
         const response = await crmExecuteFunction("comm_deletecommunication", { communicationId: draft.communicationId });
         const payload = extractFunctionPayload(response);
@@ -1931,12 +1966,27 @@ async function sendCommunicationOnce(args) {
   state.communicationSendAttempts ||= {};
   const key = String(args.communicationId);
   const reviewedRecord = (state.emailDrafts || []).find(record => String(record.communication_id) === key);
+  if (reviewedRecord?.requires_regeneration) throw new Error("Regenerate this draft and review its content before sending.");
   if (reviewedRecord?.service_links_valid === false || reviewedRecord?.send_blocked) throw new Error("This Communication has service links that need review in CRM. Other valid drafts can still be used.");
   if (state.communicationEditRecoveries?.[key]) throw new Error("Email content was saved, but service links still need confirmation. Open Edit and recover the service links before sending.");
   if (state.communicationSendAttempts[key]) {
     throw new Error(state.communicationSendAttempts[key] === "sent"
       ? "This email was already sent. Do not resend it."
       : deliveryCheck);
+  }
+  if (reviewedRecord?.content_loaded === false) {
+    const [detail] = await loadBookingMailRecordsFromFunction(bookingId, "drafts", { loadMode: "detail", communicationId: key });
+    if (String(state.selectedBookingId || "") !== bookingId || state.bookingWorkspaceRequestId !== workspaceRequestId) throw new Error("Booking changed. The email was not sent.");
+    if (!detail?.draft_id || detail.service_links_valid !== true || detail.send_blocked || String(detail.communication_status).toLowerCase() !== "draft") {
+      throw new Error("This draft or its service links could not be verified. Open the draft and review it before sending.");
+    }
+    if (String(detail.from || "").toLowerCase() !== String(args.fromEmail || "").toLowerCase()) throw new Error("The sender changed. Refresh and review this draft before sending.");
+    Object.assign(reviewedRecord, detail, { id: reviewedRecord.id });
+    args = { ...args, draftId: detail.draft_id };
+    // Another click may have completed its detail read while this one waited.
+    if (state.communicationSendAttempts[key]) throw new Error(deliveryCheck);
+  } else if (reviewedRecord?.draft_id) {
+    args = { ...args, draftId: reviewedRecord.draft_id };
   }
   state.communicationSendAttempts[key] = "pending";
   let payload;
@@ -2018,7 +2068,7 @@ async function onSendDraftClick() {
 
   state.draftEditorSaving = true;
   state.draftSending = true;
-  showSendModal("Sending emailâ€¦", false);
+  showSendModal("Sending email...", false);
   setError(elements, "");
   setNotice(elements, "");
   renderEmailsPanel(elements, state);
@@ -2085,6 +2135,7 @@ function onSelectAllDraftsChange(event) {
 async function onSendSelectedDraftsClick() {
   if (!state.selectedBookingId || state.communicationCrmRecoveryBusy || state.draftEditorSaving || state.draftBatchSending || state.draftEditorOpen || state.communicationContentEditorOpen || state.emailStatusFilter === "Sent") return;
   const bookingId = String(state.selectedBookingId);
+  const workspaceRequestId = state.bookingWorkspaceRequestId;
   const ids = Object.keys(state.selectedDraftIds || {});
   if (!ids.length) return;
   const drafts = [];
@@ -2097,6 +2148,10 @@ async function onSendSelectedDraftsClick() {
       setError(elements, "Every selected draft must be unsent and have a Communication and Sender Email. Refresh or edit the draft before sending.");
       return;
     }
+    if (record.service_links_valid === false || record.send_blocked || record.requires_regeneration || state.communicationEditRecoveries?.[communicationId]) {
+      setError(elements, "No emails were sent. Review the draft: " + String(record.subject || record.communication_name || communicationId) + ". You can still delete it.");
+      return;
+    }
     drafts.push({ draftId, communicationId, fromEmail, record });
   }
   state.draftBatchSending = true;
@@ -2105,10 +2160,27 @@ async function onSendSelectedDraftsClick() {
   setError(elements, "");
   setNotice(elements, "");
   renderEmailsPanel(elements, state);
+  let sendsStarted = false;
   try {
+    // Check the entire selection before the first send, including unread rows.
+    // A broken last draft must not cause earlier drafts to be sent silently.
+    for (let index = 0; index < drafts.length; index++) {
+      const draft = drafts[index];
+      if (draft.record.content_loaded === undefined) continue; // Legacy full result.
+      showSendModal("Checking draft " + (index + 1) + " of " + drafts.length + "...", false);
+      const [detail] = await loadBookingMailRecordsFromFunction(bookingId, "drafts", { loadMode: "detail", communicationId: draft.communicationId });
+      if (String(state.selectedBookingId) !== bookingId || state.bookingWorkspaceRequestId !== workspaceRequestId) throw new Error("Booking changed. Review your selection again.");
+      if (!detail?.draft_id || detail.service_links_valid !== true || detail.send_blocked || detail.requires_regeneration || String(detail.communication_status).toLowerCase() !== "draft" || String(detail.from || "").toLowerCase() !== draft.fromEmail.toLowerCase()) {
+        if (detail) Object.assign(draft.record, detail, { id: draft.record.id });
+        throw new Error("Review the draft: " + String(detail?.subject || draft.record.subject || draft.communicationId) + ". Its status, sender, draft content or service links could not be verified.");
+      }
+      Object.assign(draft.record, detail, { id: draft.record.id });
+      state.mailContentByKey[getMailCacheKey("drafts", draft.draftId)] = { ...draft.record };
+    }
+    sendsStarted = true;
     const result = await sendDraftBatch(drafts, {
       isCurrent: () => String(state.selectedBookingId) === bookingId,
-      onProgress: (index, total) => showSendModal("Sending draft " + index + " of " + total + "â€¦", false),
+      onProgress: (index, total) => showSendModal("Sending draft " + index + " of " + total + "...", false),
       send: async draft => {
         const sent = await sendCommunicationOnce({
           communicationId: draft.communicationId, draftId: draft.draftId,
@@ -2136,6 +2208,8 @@ async function onSendSelectedDraftsClick() {
         catch (error) { showSendModal(summary + " Could not refresh the list: " + error.message, true); }
       }
     }
+  } catch (error) {
+    showSendModal((sendsStarted ? "Sending stopped. Check the results before retrying. " : "No emails were sent. ") + (error.message || "Could not verify the selection."), true);
   } finally {
     state.draftBatchSending = false;
     state.draftEditorSaving = false;
@@ -2276,7 +2350,7 @@ async function createFollowUpDraft(action, recipientTo, recipientCc, forwardNote
     followUpCreated = true;
     if (!isCurrent()) return;
     state.emailStatusFilter = "Draft";
-    state.selectedDraftRecordId = newDraftId;
+    state.selectedDraftRecordId = newCommunicationId;
     state.draftEditorOpen = false;
     state.draftEditorFields = null;
     state.communicationInlineEdit = "";
@@ -2334,7 +2408,8 @@ function closeCreateDraftModal() {
 
 function getSelectedCommunicationRecord() {
   const id = state.selectedDraftRecordId;
-  return state.mailContentByKey[getMailCacheKey("drafts", id)] || findMailRecordById(state.emailDrafts, "drafts", id);
+  const record = state.mailContentByKey[getMailCacheKey("drafts", id)] || findMailRecordById(state.emailDrafts, "drafts", id);
+  return record?.content_loaded === false ? null : record;
 }
 
 function getCommunicationEditorFields(record) {
@@ -2346,6 +2421,31 @@ function getCommunicationEditorFields(record) {
     email_subject: getMailField(record, ["subject", "Subject", "Rendered_Subject", "name", "Name"]),
     email_content: getMailField(record, ["content", "Content", "body", "Body", "html", "HTML"])
   };
+}
+
+function captureCommunicationBaseline(record, editor = 'inline') {
+  state.communicationEditorBaselines ||= {};
+  state.communicationEditorBaselines[editor] = {
+    bookingId: String(state.selectedBookingId), communicationId: String(record.communication_id),
+    draftId: String(record.draft_id || record.id), fields: { ...getCommunicationEditorFields(record) }
+  };
+}
+
+async function saveCommunicationDraftChanges(record, entered, editor = 'inline') {
+  const baseline = state.communicationEditorBaselines?.[editor];
+  if (!baseline || baseline.communicationId !== String(record.communication_id) ||
+      baseline.draftId !== String(record.draft_id || record.id) || baseline.bookingId !== String(state.selectedBookingId)) {
+    throw new Error('The email editor changed. Your text is kept. Open this draft again before saving.');
+  }
+  return crmExecuteFunction('comm_updatecommunicationdraft', entered, { prepareArgs: async args => {
+    const records = await loadBookingMailRecordsFromFunction(baseline.bookingId, 'drafts', { loadMode: "detail", communicationId: baseline.communicationId });
+    const current = records.find(row => String(row.communication_id) === baseline.communicationId &&
+      String(row.draft_id || row.id) === baseline.draftId);
+    if (!current) throw new Error('The current draft could not be checked. Your text is kept. Check status before saving.');
+    const merged = mergeCommunicationChanges(baseline.fields, args, getCommunicationEditorFields(current));
+    if (!merged.changed.length) return null;
+    return { ...args, ...merged.fields };
+  } });
 }
 
 function onSelectSupplierRecipientEmails() {
@@ -2371,8 +2471,7 @@ function onSelectSupplierRecipientEmails() {
 async function openInlineCommunicationEditor(field) {
   const record = getSelectedCommunicationRecord();
   if (!record || state.draftEditorSaving) return;
-  try { await recordEditLocks.begin("Communications", record.communication_id); state.recordEditingLocksActive = true; }
-  catch (error) { setError(elements, error.message); return; }
+  captureCommunicationBaseline(record);
   elements.mailViewerContent?.setAttribute?.("data-edit-resource", "Communications:" + record.communication_id);
   state.communicationInlineEdit = field;
   if (field === "to" || field === "cc") {
@@ -2383,7 +2482,6 @@ async function openInlineCommunicationEditor(field) {
 
 function closeInlineCommunicationEditor() {
   const id = getSelectedCommunicationRecord()?.communication_id;
-  if (id) void recordEditLocks.release("Communications", id).catch(() => {});
   state.communicationInlineEdit = "";
   renderEmailsPanel(elements, state);
 }
@@ -2431,7 +2529,7 @@ async function saveInlineCommunicationEditor() {
   else fields["email_" + field] = state.communicationInlineEmails[field].join(", ");
   state.draftEditorSaving = true;
   try {
-    const response = await crmExecuteFunction("comm_updatecommunicationdraft", {
+    const response = await saveCommunicationDraftChanges(record, {
       communicationId: record.communication_id, draftId: record.draft_id || record.id,
       email_to: fields.email_to, email_from: fields.email_from, email_cc: fields.email_cc,
       email_subject: fields.email_subject, email_content: fields.email_content
@@ -2445,7 +2543,6 @@ async function saveInlineCommunicationEditor() {
     if (listRecord) listRecord[field] = value;
     const cacheKey = getMailCacheKey("drafts", state.selectedDraftRecordId);
     if (state.mailContentByKey[cacheKey]) state.mailContentByKey[cacheKey][field] = value;
-    await recordEditLocks.release("Communications", record.communication_id).catch(() => {});
     state.communicationInlineEdit = "";
     const valueElement = field === "from" ? elements.mailViewerFrom : field === "to" ? elements.mailViewerTo : field === "cc" ? elements.mailViewerCc : elements.mailViewerSubject;
     const editorElement = field === "from" ? elements.mailInlineFrom : field === "to" ? elements.mailInlineTo : field === "cc" ? elements.mailInlineCc : elements.mailInlineSubject;
@@ -2466,8 +2563,7 @@ async function saveInlineCommunicationEditor() {
 async function openCommunicationContentEditor() {
   const record = getSelectedCommunicationRecord();
   if (!record || state.draftEditorSaving) return;
-  try { await recordEditLocks.begin("Communications", record.communication_id); state.recordEditingLocksActive = true; }
-  catch (error) { setError(elements, error.message); return; }
+  captureCommunicationBaseline(record, 'content');
   elements.mailContentEditModal?.setAttribute?.("data-edit-resource", "Communications:" + record.communication_id);
   elements.mailContentEditError.hidden = true;
   elements.mailContentEditVisual.innerHTML = getCommunicationEditorFields(record).email_content || "<p></p>";
@@ -2483,7 +2579,6 @@ async function openCommunicationContentEditor() {
 function closeCommunicationContentEditor() {
   if (state.draftEditorSaving) return;
   const id = getSelectedCommunicationRecord()?.communication_id;
-  if (id) void recordEditLocks.release("Communications", id).catch(() => {});
   state.communicationContentEditorOpen = false;
   elements.mailContentEditModal.hidden = true;
 }
@@ -2530,7 +2625,7 @@ function renderCommunicationContentContext(record) {
   const view = context.view || "booking";
   const select = '<label class="mail-context-view"><span>Context</span><select id="mail-content-edit-context-view"><option value="booking"' + (view === "booking" ? " selected" : "") + '>Booking</option><option value="services"' + (view === "services" ? " selected" : "") + '>Services</option><option value="travelers"' + (view === "travelers" ? " selected" : "") + '>Travelers</option><option value="supplier"' + (view === "supplier" ? " selected" : "") + '>Supplier</option></select></label>';
   if (context.loading) {
-    panel.innerHTML = '<div class="mail-context-header"><span>Email template</span><strong>Context</strong>' + select + '</div><p class="mail-context-empty">Loading CRM informationâ€¦</p>';
+    panel.innerHTML = '<div class="mail-context-header"><span>Email template</span><strong>Context</strong>' + select + '</div><p class="mail-context-empty">Loading CRM information...</p>';
     return;
   }
   if (context.error) {
@@ -2682,22 +2777,23 @@ async function saveCommunicationContentEditor() {
   const fields = getCommunicationEditorFields(record);
   const bookingId = state.selectedBookingId;
   const draftId = String(record.draft_id || record.id);
-  const cacheKey = getMailCacheKey("drafts", draftId);
+  const listId = state.selectedDraftRecordId;
+  const cacheKey = getMailCacheKey("drafts", listId);
   fields.email_content = elements.mailContentEditVisual.innerHTML;
   state.draftEditorSaving = true;
   elements.mailContentEditSave.disabled = true;
-  elements.mailContentEditSave.textContent = "Savingâ€¦";
+  elements.mailContentEditSave.textContent = "Saving...";
   elements.mailContentEditSave.ariaBusy = "true";
   elements.mailContentEditError.hidden = true;
   elements.mailContentEditVisual.contentEditable = "false";
   setError(elements, "");
   setNotice(elements, "");
   try {
-    const response = await crmExecuteFunction("comm_updatecommunicationdraft", {
+    const response = await saveCommunicationDraftChanges(record, {
       communicationId: record.communication_id, draftId: record.draft_id || record.id,
       email_to: fields.email_to, email_from: fields.email_from, email_cc: fields.email_cc,
       email_subject: fields.email_subject, email_content: fields.email_content
-    });
+    }, 'content');
     const payload = extractFunctionPayload(response);
     const error = getFunctionPayloadErrorDetails(payload);
     if (error) throw buildFunctionPayloadError(error);
@@ -2706,7 +2802,7 @@ async function saveCommunicationContentEditor() {
     }
     // Read persisted content independently: a function success flag is not proof
     // that CRM accepted the native draft update.
-    const savedRecords = await loadBookingMailRecordsFromFunction(bookingId, "drafts");
+    const savedRecords = await loadBookingMailRecordsFromFunction(bookingId, "drafts", { loadMode: "detail", communicationId: record.communication_id });
     const savedRecord = savedRecords.find(function (candidate) {
       return String(candidate.communication_id) === String(record.communication_id)
         && String(candidate.draft_id || candidate.id) === draftId;
@@ -2715,10 +2811,9 @@ async function saveCommunicationContentEditor() {
       throw new Error("CRM did not return the updated email content. Your changes remain in the editor; saving could not be verified.");
     }
     if (state.selectedBookingId !== bookingId) return;
-    const listRecord = findMailRecordById(state.emailDrafts, "drafts", draftId);
-    if (listRecord) Object.assign(listRecord, savedRecord);
-    state.mailContentByKey[cacheKey] = Object.assign({}, savedRecord);
-    await recordEditLocks.release("Communications", record.communication_id).catch(() => {});
+    const listRecord = findMailRecordById(state.emailDrafts, "drafts", listId);
+    if (listRecord) Object.assign(listRecord, savedRecord, { id: listRecord.id });
+    state.mailContentByKey[cacheKey] = Object.assign({}, savedRecord, { id: listId });
     state.communicationContentEditorOpen = false;
     elements.mailContentEditModal.hidden = true;
     renderEmailsPanel(elements, state);
@@ -2748,12 +2843,11 @@ function normalizeSavedEmailContent(value) {
 async function onEditCommunicationClick() {
   if (!state.selectedDraftRecordId || state.draftEditorSaving) return;
   const record = getSelectedCommunicationRecord();
+  if (!record || String(record.communication_status || "Draft").toLowerCase() !== "draft") return;
   const bookingId = state.selectedBookingId;
   try {
-    await recordEditLocks.begin("Communications", record.communication_id);
-    state.recordEditingLocksActive = true;
+    captureCommunicationBaseline(record, 'full');
     if (state.selectedBookingId !== bookingId || getSelectedCommunicationRecord()?.communication_id !== record.communication_id) {
-      await recordEditLocks.release("Communications", record.communication_id);
       return;
     }
   } catch (error) { setError(elements, error.message); return; }
@@ -2769,7 +2863,6 @@ async function onEditCommunicationClick() {
 function onCancelCommunicationEdit() {
   if (state.draftEditorSaving) return;
   const recordId = getSelectedCommunicationRecord()?.communication_id;
-  if (recordId) void recordEditLocks.release("Communications", recordId).catch(() => {});
   const recovery = state.communicationEditRecoveries?.[getSelectedCommunicationRecord()?.communication_id];
   if (recovery) {
     recovery.serviceIds = state.draftEditorServiceIds.slice();
@@ -2827,6 +2920,10 @@ async function onSaveCommunicationEdit(event) {
   const record = getSelectedCommunicationRecord();
   if (!record || !record.communication_id || state.draftEditorSaving) return;
   const serviceIds = state.draftEditorServiceIds.slice();
+  if (record.service_links_valid === false && !serviceIds.length) {
+    setError(elements, "Select at least one current service to repair this draft, or delete the obsolete draft.");
+    return;
+  }
   const bookingId = String(state.selectedBookingId || "");
   const workspaceRequestId = state.bookingWorkspaceRequestId;
   const isCurrent = () => String(state.selectedBookingId || "") === bookingId && state.bookingWorkspaceRequestId === workspaceRequestId && getSelectedCommunicationRecord()?.communication_id === record.communication_id;
@@ -2842,7 +2939,7 @@ async function onSaveCommunicationEdit(event) {
   try {
     if (recovery && (recovery.bookingId !== bookingId || recovery.draftId !== String(record.draft_id || record.id || ""))) throw new Error("The saved draft identity changed. Review the Communication in CRM before continuing.");
     if (!recovery) {
-      const response = await crmExecuteFunction("comm_updatecommunicationdraft", {
+      const response = await saveCommunicationDraftChanges(record, {
         communicationId: record.communication_id,
         draftId: record.draft_id || record.id,
         email_to: String(fields.email_to || "").trim(),
@@ -2850,7 +2947,7 @@ async function onSaveCommunicationEdit(event) {
         email_cc: String(fields.email_cc || "").trim(),
         email_subject: String(fields.email_subject || "").trim(),
         email_content: fields.email_content || ""
-      });
+      }, 'full');
       const payload = extractFunctionPayload(response);
       const error = getFunctionPayloadErrorDetails(payload);
       if (error) throw buildFunctionPayloadError(error);
@@ -2875,12 +2972,11 @@ async function onSaveCommunicationEdit(event) {
     if (!isCurrent()) return;
     servicesConfirmed = true;
     delete state.communicationEditRecoveries[record.communication_id];
-    await recordEditLocks.release("Communications", record.communication_id).catch(() => {});
     state.draftEditorOpen = false;
     state.draftEditorFields = null;
     state.draftEditorServiceIds = [];
     await ensureBookingEmailsLoaded(true);
-    setNotice(elements, "");
+    setNotice(elements, servicesPayload.requires_regeneration ? "Service links saved. Regenerate the draft and review its content before sending." : "");
   } catch (error) {
     if (isCurrent()) setError(elements, (servicesConfirmed ? "Email content and service links were saved, but refreshing failed. Refresh the email list; do not repeat the save. " : contentConfirmed ? "Email content saved; service links are not confirmed. Your selection has been kept. Retry service links without saving the email again. " : "") + (error.message || "Could not update the communication."));
   } finally {
@@ -3714,12 +3810,11 @@ async function onBookingBrowserSync(booking) {
     }
     await refreshSelectedBookingAfterSync(bookingId);
     syncProgress.complete();
-    setNotice(elements, payload?.activity_log_warning || payload?.message || "Ezus sync launched.");
+    setNotice(elements, payload?.message || "Ezus sync launched.");
   } catch (error) {
     setError(elements, error && error.message ? error.message : "Could not run the Ezus sync function from this widget.");
   } finally {
     endEzusSync(state, bookingId);
-    if (String(state.selectedBookingId) === String(bookingId)) elements.operationRecovery?.dispatchEvent(new CustomEvent("booking-recovery-refresh"));
     clearLoading(elements, state);
     renderBookingBrowserPanel();
   }
@@ -3791,28 +3886,47 @@ async function ensureBookingEmailsLoaded(forceReload, options) {
 
   const bookingId = state.selectedBookingId;
   const workspaceRequestId = state.bookingWorkspaceRequestId;
+  const pending = state.bookingEmailsLoad;
+  if (!forceReload && pending?.bookingId === bookingId && pending.workspaceRequestId === workspaceRequestId) {
+    return pending.promise;
+  }
   const requestId = state.bookingEmailsRequestId = (state.bookingEmailsRequestId || 0) + 1;
   const isCurrent = () => state.selectedBookingId === bookingId &&
     state.bookingWorkspaceRequestId === workspaceRequestId && state.bookingEmailsRequestId === requestId;
   state.emailsLoading = true;
+  state.draftEmailsLoaded = false;
   state.draftEmailsError = "";
+  // A forced refresh follows mutations as well as explicit Refresh. Invalidate
+  // detail reads so an older response cannot replace newly saved content.
+  state.mailContentByKey = {};
+  state.mailDetailLoads = {};
+  state.mailViewerLoadingKey = "";
   if (!contentOnly) renderEmailsPanel(elements, state);
 
-  try {
-    const drafts = await loadBookingMailRecordsFromFunction(bookingId, "drafts");
-    if (!isCurrent()) return;
-    state.emailDrafts = drafts;
-    state.draftEmailsLoaded = true;
-  } catch (error) {
-    if (!isCurrent()) return;
-    state.emailDrafts = [];
-    state.draftEmailsError = buildEmailLoadErrorMessage(error, "Draft emails");
-    state.draftEmailsLoaded = false;
-  } finally {
-    if (isCurrent()) {
-      state.emailsLoading = false;
-      if (!contentOnly) renderEmailsPanel(elements, state);
+  const entry = { bookingId, workspaceRequestId };
+  entry.promise = (async () => {
+    try {
+      const drafts = await loadBookingMailRecordsFromFunction(bookingId, "drafts", { loadMode: "list" });
+      if (!isCurrent()) return;
+      state.emailDrafts = drafts;
+      state.draftEmailsLoaded = true;
+    } catch (error) {
+      if (!isCurrent()) return;
+      state.emailDrafts = [];
+      state.draftEmailsError = buildEmailLoadErrorMessage(error, "Draft emails");
+      state.draftEmailsLoaded = false;
+    } finally {
+      if (state.bookingEmailsLoad === entry) state.bookingEmailsLoad = null;
+      if (isCurrent()) {
+        state.emailsLoading = false;
+        if (!contentOnly) renderEmailsPanel(elements, state);
+      }
     }
+  })();
+  state.bookingEmailsLoad = entry;
+  await entry.promise;
+  if (isCurrent() && state.selectedDraftRecordId && typeof ensureSelectedMailContentLoaded === "function") {
+    await ensureSelectedMailContentLoaded("drafts", state.selectedDraftRecordId);
   }
 }
 
@@ -3940,10 +4054,27 @@ function findSelectedBookingBlueprintTransition(transitionId) {
   return null;
 }
 
-async function loadBookingMailRecordsFromFunction(bookingId, mode) {
-  const response = await crmExecuteFunction("comm_getcommunicationsforbooking", {
-    bookingId: bookingId
-  });
+async function loadBookingMailRecordsFromFunction(bookingId, mode, options = {}) {
+  const loadMode = options.loadMode || "full";
+  // Detail access is checked with the current user's SDK before reading HTML
+  // through the integration connection. List verification runs concurrently.
+  let communications;
+  if (loadMode === "detail") {
+    const id = String(options.communicationId || "");
+    if (!/^\d+$/.test(id)) throw new Error("A valid Communication is required.");
+    const row = await crmGetRecord("Communications", id);
+    assertCommunicationBooking(row, bookingId);
+    if (String(row.id) !== id || !Object.prototype.hasOwnProperty.call(row, "Execution_Mode") || row.Execution_Mode === "Automatic") {
+      throw new Error("Communication access could not be verified. Refresh Emails.");
+    }
+    communications = [row];
+  }
+  const [response, verified] = await Promise.all([
+    crmExecuteFunction("comm_getcommunicationsforbooking", {
+      bookingId: bookingId, loadMode, communicationId: options.communicationId || ""
+    }),
+    communications || loadBookingCommunications(bookingId)
+  ]);
   const payload = extractFunctionPayload(response);
   const errorDetails = getFunctionPayloadErrorDetails(payload);
 
@@ -3951,8 +4082,11 @@ async function loadBookingMailRecordsFromFunction(bookingId, mode) {
     throw buildFunctionPayloadError(errorDetails);
   }
 
-  const communications = await loadBookingCommunications(bookingId);
-  return excludeAutomaticMail(extractMailRecordsFromPayload(payload, mode), communications);
+  const records = extractMailRecordsFromPayload(payload, mode);
+  if (loadMode === "detail" && (records.length !== 1 || String(records[0].communication_id) !== String(options.communicationId) || records[0].content_loaded !== true)) {
+    throw new Error("The requested draft could not be verified. Refresh Emails.");
+  }
+  return verifyMailCommunications(records, verified, bookingId);
 }
 
 async function ensureSelectedMailContentLoaded(tabName, recordId) {
@@ -3963,11 +4097,52 @@ async function ensureSelectedMailContentLoaded(tabName, recordId) {
     return;
   }
 
-  state.mailContentByKey[cacheKey] = Object.assign({}, selectedRecord);
-  state.mailViewerLoadingKey = "";
+  if (state.mailContentByKey[cacheKey] && state.mailContentByKey[cacheKey].content_loaded !== false) return;
+  if (selectedRecord.content_loaded !== false) {
+    state.mailContentByKey[cacheKey] = Object.assign({}, selectedRecord);
+    state.mailViewerLoadingKey = "";
+    state.mailViewerError = "";
+    state.mailViewerErrorKey = "";
+    renderEmailsPanel(elements, state);
+    return;
+  }
+  const bookingId = state.selectedBookingId;
+  const workspaceId = state.bookingWorkspaceRequestId;
+  const generation = state.bookingEmailsRequestId;
+  state.mailDetailLoads ||= {};
+  const pending = state.mailDetailLoads[cacheKey];
+  if (pending && pending.bookingId === bookingId && pending.workspaceId === workspaceId && pending.generation === generation) {
+    state.mailViewerLoadingKey = cacheKey;
+    renderEmailsPanel(elements, state);
+    return pending.promise;
+  }
+  const isCurrent = () => state.selectedBookingId === bookingId && state.bookingWorkspaceRequestId === workspaceId && state.bookingEmailsRequestId === generation;
+  state.mailViewerLoadingKey = cacheKey;
   state.mailViewerError = "";
   state.mailViewerErrorKey = "";
   renderEmailsPanel(elements, state);
+  const entry = { bookingId, workspaceId, generation };
+  entry.promise = (async () => {
+    try {
+      const records = await loadBookingMailRecordsFromFunction(bookingId, "drafts", { loadMode: "detail", communicationId: selectedRecord.communication_id });
+      if (!isCurrent()) return;
+      const detail = Object.assign({}, records[0], { id: selectedRecord.id });
+      Object.assign(selectedRecord, detail);
+      state.mailContentByKey[cacheKey] = detail;
+    } catch (error) {
+      if (!isCurrent() || state.selectedDraftRecordId !== recordId) return;
+      state.mailViewerError = error.message || "Could not load this draft. Select it again to retry.";
+      state.mailViewerErrorKey = cacheKey;
+    } finally {
+      if (state.mailDetailLoads?.[cacheKey] === entry) delete state.mailDetailLoads[cacheKey];
+      if (isCurrent()) {
+        if (state.mailViewerLoadingKey === cacheKey) state.mailViewerLoadingKey = "";
+        renderEmailsPanel(elements, state);
+      }
+    }
+  })();
+  state.mailDetailLoads[cacheKey] = entry;
+  return entry.promise;
 }
 
 function clearSelectedMailPreview() {
@@ -4807,6 +4982,8 @@ async function loadBookingWorkspace(bookingId, options) {
     state.activeMailTab = "drafts";
     state.selectedDraftRecordId = "";
     state.mailContentByKey = {};
+    state.bookingEmailsLoad = null;
+    state.mailDetailLoads = {};
     state.mailViewerLoadingKey = "";
     state.mailViewerError = "";
     state.mailViewerErrorKey = "";
@@ -4833,7 +5010,7 @@ async function loadBookingWorkspace(bookingId, options) {
     renderBookingWorkspace(elements, state);
     renderBookingSummary(elements, state);
     void ensureDeskTicketLoaded();
-    elements.operationRecovery?.dispatchEvent(new CustomEvent("booking-recovery-refresh"));
+    if (!settings.skipRecoveryRefresh) elements.operationRecovery?.dispatchEvent(new CustomEvent("booking-recovery-refresh"));
     applyServiceFilter();
     renderSelectionPanel(elements, state);
     renderEmailsPanel(elements, state);
@@ -4910,6 +5087,10 @@ async function onWorkspaceActionClick(event) {
     try {
       if (/^(?:New\s+Booking\s+Won|Auto[\s-]*Assign(?:\s+Booking\s+Won)?)$/i.test(String(transition.name || transition.next_field_value || "").trim())) {
         await validateBookingWorkdriveForTransition(transition, String(state.selectedBookingId));
+      }
+      if (isCreateEzusTransition(transition) && /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(String(state.selectedBooking?.Ezus_Project_ID || ""))) {
+        await executeBlueprintTransition(transition, {}, String(state.selectedBookingId));
+        return;
       }
       if (isCreateEzusTransition(transition)) {
         const bookingId = String(state.selectedBookingId);
@@ -5027,7 +5208,7 @@ function openBlueprintTransitionDialog(transition, transitionName) {
     submitButton.disabled = true;
     dialog.querySelector("[data-close]").disabled = true;
     if (reservationAssignment) {
-      submitButton.textContent = "Assigningâ€¦";
+      submitButton.textContent = "Assigning...";
       submitButton.setAttribute("aria-busy", "true");
       dialog.querySelector("[data-dismiss]").disabled = true;
       dialog.querySelector('[name="Reservation_Rep"]').disabled = true;
@@ -5162,7 +5343,7 @@ function initializeReservationSelector(dialog, options) {
   listen(dialog, 'focusout', event => { if (opened && !panel.contains(event.relatedTarget) && !trigger.contains(event.relatedTarget)) close(false); });
   listen(window, 'resize', position);
   listen(document, 'scroll', event => { if (!panel.contains(event.target)) position(); }, true);
-  caption.textContent = 'Select reservation representativeâ€¦';
+  caption.textContent = 'Select reservation representative...';
   trigger.disabled = false;
   trigger.focus();
   return { destroy() { close(false); events.abort(); }, setBusy(busy) { close(false); trigger.disabled = busy; } };
@@ -5199,9 +5380,9 @@ function renderBlueprintTransitionField(field, initialData) {
   const options = Array.isArray(field.pick_list_values) ? field.pick_list_values : [];
   let control;
   if (field.reservationAssignment) {
-    return '<div class="reservation-assignment-field field booking-form-field"><span id="reservation-rep-label">Reservation representative <em>*</em></span><input type="hidden" name="' + escapeHtml(apiName) + '"><button type="button" class="reservation-selector" role="combobox" aria-labelledby="reservation-rep-label reservation-rep-value" aria-required="true" aria-haspopup="listbox" aria-controls="reservation-rep-options" aria-expanded="false" disabled><span id="reservation-rep-value">Loading reservations representativesâ€¦</span><svg class="reservation-selector-chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button><div class="reservation-selector-panel" popover="manual"><input type="search" data-reservation-search role="combobox" aria-label="Search representatives" aria-controls="reservation-rep-options" aria-expanded="true" aria-autocomplete="list" placeholder="Search by name" autocomplete="off"><div id="reservation-rep-options" role="listbox" aria-label="Reservation representatives"></div><p data-no-results role="status" hidden>No results found</p></div></div>';
+    return '<div class="reservation-assignment-field field booking-form-field"><span id="reservation-rep-label">Reservation representative <em>*</em></span><input type="hidden" name="' + escapeHtml(apiName) + '"><button type="button" class="reservation-selector" role="combobox" aria-labelledby="reservation-rep-label reservation-rep-value" aria-required="true" aria-haspopup="listbox" aria-controls="reservation-rep-options" aria-expanded="false" disabled><span id="reservation-rep-value">Loading reservations representatives...</span><svg class="reservation-selector-chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg></button><div class="reservation-selector-panel" popover="manual"><input type="search" data-reservation-search role="combobox" aria-label="Search representatives" aria-controls="reservation-rep-options" aria-expanded="true" aria-autocomplete="list" placeholder="Search by name" autocomplete="off"><div id="reservation-rep-options" role="listbox" aria-label="Reservation representatives"></div><p data-no-results role="status" hidden>No results found</p></div></div>';
   } else if (options.length) {
-    control = '<select name="' + escapeHtml(apiName) + '"' + required + '><option value="">Selectâ€¦</option>' + options.map(function (option) {
+    control = '<select name="' + escapeHtml(apiName) + '"' + required + '><option value="">Select...</option>' + options.map(function (option) {
       const optionValue = option.actual_value || option.display_value || option.value || "";
       return '<option value="' + escapeHtml(optionValue) + '"' + (String(optionValue) === String(value) ? " selected" : "") + ">" + escapeHtml(option.display_value || optionValue) + "</option>";
     }).join("") + "</select>";
@@ -5326,16 +5507,16 @@ async function executeBlueprintTransition(transition, data, expectedBookingId, b
       throw new Error("The selected booking changed. Please try the action again on the booking you want to update.");
     }
     if (bookingData && isCreateEzusTransition(transition)) {
-      const creationResponse = await crmExecuteFunction("createprojectinezuswithprefix", {
+      const creationResponse = await withTimeout(crmExecuteFunction("createprojectinezuswithprefix", {
         bookingId,
         referencePrefix: ezusBookingDetails.referencePrefix,
         // Send the validated calendar values, not CRM's user-dependent date representation.
         arrivalDateIso: ezusBookingDetails.Arrival_Date,
         departureDateIso: ezusBookingDetails.Departure_Date
-      });
+      }), 330000, "Project creation was not confirmed in time. Check Pending operations and the linked project before continuing; do not create another project.");
       const creation = extractFunctionPayload(creationResponse);
       if (!creation || creation.error !== false) {
-        throw Object.assign(new Error(creation?.message || "Could not confirm Ezus project creation. Check the linked project before retrying."), { stage: creation?.stage });
+        throw Object.assign(new Error(creation?.message || "Could not confirm Ezus project creation. Check the linked project before retrying."), { stage: creation?.stage, field: creation?.field, requires_input: creation?.requires_input });
       }
       if (String(state.selectedBookingId) !== bookingId) return;
       const workspaceRequest = state.bookingWorkspaceRequestId;
@@ -5557,7 +5738,7 @@ async function refreshSelectedBookingAfterSync(bookingId, preserveSelection = tr
     await loadBookingWorkspace(bookingId, {
       preserveNotice: true, preserveLoading: true, preserveSelection, refreshTravelers,
       preserveTravelers: !refreshTravelers, throwOnError: true, protectPendingEdits: true,
-      parallelRelatedReads: true
+      parallelRelatedReads: true, skipRecoveryRefresh: true
     });
   } else {
     const requestId = state.bookingWorkspaceRequestId;
@@ -5624,15 +5805,13 @@ async function onSyncEzusClick(options) {
     // This flow finishes by closing the loading dialog in finally, with no
     // success message. The workspace reload has already cleared selection.
     if (fromCreateDraft) {
-      if (payload?.activity_log_warning) setNotice(elements, payload.activity_log_warning);
       return;
     }
-    setNotice(elements, payload?.activity_log_warning || "Booking synchronized successfully. You can now create your drafts.");
+    setNotice(elements, "Booking synchronized successfully. You can now create your drafts.");
   } catch (error) {
     setError(elements, "Could not finish synchronizing and refreshing this booking. " + (error && error.message || "Please try again."));
   } finally {
     endEzusSync(state, bookingId);
-    if (String(state.selectedBookingId) === String(bookingId)) elements.operationRecovery?.dispatchEvent(new CustomEvent("booking-recovery-refresh"));
     clearLoading(elements, state);
   }
 }
@@ -5680,12 +5859,48 @@ async function onRunAdminEzusSync(syncType, label) {
     assertEzusSyncConfirmed(payload);
     await refreshSelectedBookingAfterSync(bookingId, true, syncType);
     syncProgress.complete();
-    setNotice(elements, payload?.activity_log_warning || payload?.message || label + " synced with Ezus.");
+    setNotice(elements, payload?.message || label + " synced with Ezus.");
   } catch (error) {
     setError(elements, error && error.message ? error.message : "Could not sync " + label.toLowerCase() + " with Ezus.");
   } finally {
     endEzusSync(state, bookingId);
-    if (String(state.selectedBookingId) === String(bookingId)) elements.operationRecovery?.dispatchEvent(new CustomEvent("booking-recovery-refresh"));
+    clearLoading(elements, state);
+  }
+}
+
+async function onRecalculateSupplierSettlement() {
+  if (state.recalculatingSupplierSettlement) return;
+  if (!getWidgetPermissions(state).adminActions) {
+    setError(elements, "This action requires the Administrator profile in User Relationships.");
+    return;
+  }
+  const bookingId = String(state.selectedBooking?.id || "");
+  if (!/^\d+$/.test(bookingId)) {
+    setError(elements, "Load a booking before recalculating supplier settlements.");
+    return;
+  }
+  try { assertEzusSyncEditsSaved(state, elements, bookingId); }
+  catch (error) { setError(elements, error.message); return; }
+  state.recalculatingSupplierSettlement = true;
+  setButtonsDisabled(elements, state, true);
+  setError(elements, "");
+  setNotice(elements, "Recalculating supplier settlements...", { loading: true });
+  let calculated = false;
+  try {
+    const response = await crmExecuteFunction("recalculatesuppliersettlementsforbooking", { bookingId });
+    const payload = extractFunctionPayload(response);
+    if (payload?.error !== false) {
+      throw new Error(payload?.message || "CRM did not confirm the recalculation. Refresh the booking before trying again.");
+    }
+    calculated = true;
+    await refreshSelectedBookingAfterSync(bookingId, true, "services");
+    if (String(state.selectedBookingId) === bookingId) setNotice(elements, "Supplier settlements recalculated successfully.");
+  } catch (error) {
+    setError(elements, calculated
+      ? "Supplier settlements were recalculated, but the booking could not be refreshed. Refresh the booking; do not repeat the recalculation just to reload it."
+      : error.message || "Could not confirm the recalculation. Refresh the booking before trying again.");
+  } finally {
+    state.recalculatingSupplierSettlement = false;
     clearLoading(elements, state);
   }
 }
@@ -5734,7 +5949,6 @@ async function onSyncContactToEzus() {
     setError(elements, error && error.message ? error.message : "Could not sync the contact with Ezus.");
   } finally {
     endEzusSync(state, booking.id);
-    if (String(state.selectedBookingId) === String(booking.id)) elements.operationRecovery?.dispatchEvent(new CustomEvent("booking-recovery-refresh"));
     clearLoading(elements, state);
   }
 }
@@ -5797,6 +6011,14 @@ async function openAccountingPrepayment(bookingId, prepaymentId) {
 
 export async function init() {
   window.addEventListener("record-edit-lock-lost", event => {
+    // A response from an old workspace must not look like a lock on the
+    // newly selected booking. The coordinator itself remains resource-scoped.
+    const { module, id } = event.detail || {};
+    const current = module === 'Deals' ? String(state.selectedBookingId) === String(id)
+      : module === 'Booking_Services' ? String(state.selectedService?.id) === String(id)
+      : module === 'Communications' ? String(getSelectedCommunicationRecord()?.communication_id) === String(id)
+      : Boolean(document.querySelector('[data-edit-resource="' + module + ':' + id + '"]'));
+    if (!current) return;
     setError(elements, event.detail.message);
   });
   initServiceTextSize();

@@ -14,14 +14,15 @@ function setup() {
 test('damaged historical links show their warning instead of preventing the service panel from rendering', () => {
   const c = setup(), element = { dataset: {} };
   c.renderCommunicationServices(element, { id: 'old', services: [], service_links_valid: false, service_link_errors: ['Relationship 123 has no Booking Service. <untrusted>'] }, { services: [] });
-  assert.match(element.innerHTML, /role="alert".*Service links need review/);
+  assert.match(element.innerHTML, /role="note".*Service links need review/);
   assert.match(element.innerHTML, /&lt;untrusted&gt;/);
-  assert.ok(element.innerHTML.indexOf('<summary') < element.innerHTML.indexOf('role="alert"'));
+  assert.ok(element.innerHTML.indexOf('<summary') < element.innerHTML.indexOf('role="note"'));
 });
-test('valid drafts remain selectable next to an invalid communication', () => {
+test('drafts with damaged links remain selectable for review and display their warning', () => {
   const c = setup();
   const html = c.renderMailList([{ id: 'valid', communication_status: 'Draft' }, { id: 'broken', communication_status: 'Draft', service_links_valid: false, send_blocked: true }], 'drafts', 'valid', 'Empty');
   assert.match(html, /data-draft-select="valid"/);
-  assert.doesNotMatch(html, /data-draft-select="broken"/);
+  assert.match(html, /data-draft-select="broken"/);
+  assert.match(html, /Service links need review/);
   assert.match(html, /data-mail-record-id="broken"/);
 });

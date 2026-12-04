@@ -1,5 +1,5 @@
 import { simplifyErrorMessage } from "./app-feedback.js";
-import { recordEditLocks } from "./record-edit-locks.js";
+import { offerFieldConflictReview, offerPendingWriteCheck } from "./field-conflict-review.js";
 import { noteEditor } from "./communication-note-editor.js";
 import { escapeHtml } from "./utils.js";
 import { crmGetRecord, crmUpdateRecord, crmExecuteFunction } from "./api.js";
@@ -12,7 +12,7 @@ const fields = [
   ["Important_changes_logistic_explanation", "Important changes & logistic explanation", 32000],
   ["Information_for_admin", "Information for admin", 32000]
 ];
-const noteFields = [["Accounting_Notes", "Accounting Notes"], ["Review_Notes", "Review Notes"]];
+const noteFields = [["Accounting_Notes", "Accounting Notes"], ["Review_Notes", "Review Notes"], ["h_Notes", "24h Notes"]];
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Madrid" });
 
 export function parseCommunicationNotes(raw) {
@@ -23,6 +23,7 @@ export function parseCommunicationNotes(raw) {
   const ids = new Set();
   for (const note of doc.notes) {
     if (!note || typeof note.id !== "string" || !note.id || ids.has(note.id) || typeof note.body !== "string" || !note.body.trim() || typeof note.author !== "string" || typeof note.at !== "string" || (note.at !== "" && !Number.isFinite(Date.parse(note.at)))) throw new Error("Invalid saved note.");
+    if (note.pinned !== undefined && typeof note.pinned !== "boolean") throw new Error("Invalid saved note pin.");
     ids.add(note.id);
     let end = 0;
     if (note.formatting !== undefined) {
@@ -90,10 +91,12 @@ export function parseNotesField(raw, field) {
     if (recovered) return recovered.doc;
   }
   // Older Review Notes are free text. Preserve them without inventing an author or date.
-  if (noteFields.some(item => item[0] === field) && typeof raw === "string" && raw.trim() && !/^[{\[]/.test(raw.trim())) {
+  if (field !== "h_Notes" && noteFields.some(item => item[0] === field) && typeof raw === "string" && raw.trim() && !/^[{\[]/.test(raw.trim())) {
     return { version: 1, notes: [], legacyText: raw };
   }
-  return parseCommunicationNotes(raw);
+  const doc = parseCommunicationNotes(raw);
+  if (field === "h_Notes" && doc.notes.some(note => !Number.isFinite(Date.parse(note.at)))) throw new Error("Invalid saved note date.");
+  return doc;
 }
 
 // Ignore only empty rich-text wrappers around the whole JSON document.
@@ -178,8 +181,10 @@ export function appendCommunicationNote(raw, note) {
   return changeCommunicationNote(raw, note);
 }
 
+const orderedNotes = notes => [...notes].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+
 function renderNoteCard(note) {
-  return '<article class="communication-note"><strong>' + escapeHtml(note.author) + '</strong><time>' + (note.at ? escapeHtml(dateFormat.format(new Date(note.at))) : '') + '</time>' + (note.context ? renderAccountingNoteContext(note.context) : '') + '<div class="communication-text">' + renderCommunicationNote(note) + '</div>' + (note.editedAt && Number.isFinite(Date.parse(note.editedAt)) ? '<small>Edited ' + escapeHtml(dateFormat.format(new Date(note.editedAt))) + (note.editedBy ? ' by ' + escapeHtml(note.editedBy) : '') + '</small>' : '') + '</article>';
+  return '<article class="communication-note"><strong>' + escapeHtml(note.author) + '</strong>' + (note.pinned ? '<span class="communication-pin-label">Pinned</span>' : '') + '<time>' + (note.at ? escapeHtml(dateFormat.format(new Date(note.at))) : '') + '</time>' + (note.context ? renderAccountingNoteContext(note.context) : '') + '<div class="communication-text">' + renderCommunicationNote(note) + '</div>' + (note.editedAt && Number.isFinite(Date.parse(note.editedAt)) ? '<small>Edited ' + escapeHtml(dateFormat.format(new Date(note.editedAt))) + (note.editedBy ? ' by ' + escapeHtml(note.editedBy) : '') + '</small>' : '') + '</article>';
 }
 
 function legacyNotes(doc, field = "Review_Notes") {
@@ -194,24 +199,24 @@ const closeIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" strok
 const confirmDeleteIcon = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 4 4L19 6"/></svg>';
 
 export function renderBookingCommunication(booking, activeNotes = "Review_Notes") {
-  if (activeNotes !== "Review_Notes") activeNotes = "Review_Notes";
+  if (!["Review_Notes", "h_Notes"].includes(activeNotes)) activeNotes = "Review_Notes";
   const button = (field, label) => '<button type="button" class="button tertiary compact' + (label === "Edit" ? ' communication-edit-icon' : ' communication-add-button') + '" data-communication-edit="' + field + '"' + (label === "Edit" ? ' aria-label="Edit" title="Edit"' : '') + '>' + (label === "Edit" ? pencilIcon : label) + '</button>';
   const histories = noteFields.map(([field, label]) => {
     let notes, manage = "";
     try {
       const doc = parseNotesField(booking[field], field);
-      notes = legacyNotes(doc, field) + doc.notes.map(renderNoteCard).join("");
+      notes = legacyNotes(doc, field) + orderedNotes(doc.notes).map(renderNoteCard).join("");
       notes = notes || '<p class="muted">No notes yet.</p>';
       manage = field === "Accounting_Notes" ? "" : button(field, "Add / Manage notes");
     } catch (error) { notes = '<p role="status">' + escapeHtml(simplifyErrorMessage(error.message || "Could not load this information.")) + '</p>'; }
     return '<section id="communication-history-' + field + '" class="communication-history" role="tabpanel" aria-labelledby="communication-switch-' + field + '"' + (field === activeNotes ? '' : ' hidden') + '><div class="communication-history-scroll">' + notes + '</div><div class="communication-history-footer">' + manage + '</div></section>';
   }).join("");
-  const switcher = '<div class="communication-notes-tabs"><div class="segmented-control" role="tablist" aria-label="Internal notes">' + noteFields.map(([field, label]) => field === 'Accounting_Notes' ? '<button type="button" id="communication-switch-Accounting_Notes" class="segmented-control-button" role="tab" aria-selected="false" aria-disabled="true" title="Accounting Notes is currently unavailable." disabled>Accounting Notes</button>' : '<button type="button" id="communication-switch-' + field + '" class="segmented-control-button' + (field === activeNotes ? ' is-active' : '') + '" role="tab" aria-selected="' + (field === activeNotes) + '" aria-controls="communication-history-' + field + '" data-communication-switch="' + field + '">' + label + '</button>').join('') + '<button type="button" id="communication-switch-h_Notes" class="segmented-control-button" role="tab" aria-selected="false" aria-disabled="true" disabled>24h Notes</button></div><span class="communication-coming-soon" tabindex="0" role="img" aria-label="24h Notes: future functionality, currently unavailable." aria-describedby="communication-24h-tooltip"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10v2"/></svg><span class="communication-coming-soon-tooltip" id="communication-24h-tooltip" role="tooltip">24h Notes is a future feature and is not available yet.</span></span></div>';
+  const switcher = '<div class="communication-notes-tabs"><div class="segmented-control" role="tablist" aria-label="Internal notes">' + noteFields.map(([field, label]) => field === 'Accounting_Notes' ? '<button type="button" id="communication-switch-Accounting_Notes" class="segmented-control-button" role="tab" aria-selected="false" aria-disabled="true" title="Accounting Notes is currently unavailable." disabled>Accounting Notes</button>' : '<button type="button" id="communication-switch-' + field + '" class="segmented-control-button' + (field === activeNotes ? ' is-active' : '') + '" role="tab" aria-selected="' + (field === activeNotes) + '" aria-controls="communication-history-' + field + '" data-communication-switch="' + field + '">' + label + '</button>').join('') + '</div></div>';
   return '<div class="communication-layout"><div class="communication-fields">' + fields.map(([field, label]) => '<section class="summary-section"><div class="summary-section-header"><h2>' + escapeHtml(label) + '</h2>' + (booking[field] !== undefined ? button(field, "Edit") : '') + '</div><div class="communication-text">' + escapeHtml(booking[field] === undefined ? "Field unavailable." : booking[field] || "No notes yet.") + '</div></section>').join("") + '</div><div class="communication-notes-workspace">' + switcher + '<div class="summary-section communication-history-container">' + histories + '</div></div></div>';
 }
 
 export async function openBookingCommunicationEditor(state, field, onSaved) {
-  if (field === "h_Notes" || field === "Accounting_Notes") return;
+  if (field === "Accounting_Notes") return;
   if (noteFields.some(item => item[0] === field)) return openNotesDialog(state, field, onSaved);
   const config = fields.find(item => item[0] === field);
   if (!config) return;
@@ -223,15 +228,15 @@ export async function openBookingCommunicationEditor(state, field, onSaved) {
   document.body.append(dialog);
   const form = dialog.querySelector("form"), input = dialog.querySelector("textarea"), status = dialog.querySelector('[role="status"]'), save = dialog.querySelector('[type="submit"]');
   let busy = false, initial;
+  let uncertain = false;
   input.required = false;
   input.maxLength = config[2];
   dialog.querySelector('[type="button"]').onclick = () => { if (!busy) dialog.close(); };
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
-  dialog.addEventListener("close", () => { void recordEditLocks.release(MODULES.bookings, id).catch(() => {}); dialog.remove(); }, { once: true });
+  dialog.addEventListener("close", () => { dialog.remove(); }, { once: true });
   dialog.showModal();
   try {
-    await recordEditLocks.begin(MODULES.bookings, id);
-    if (!dialog.isConnected) { await recordEditLocks.release(MODULES.bookings, id); return; }
+    if (!dialog.isConnected) return;
     const fresh = await crmGetRecord(MODULES.bookings, id);
     if (!dialog.isConnected) return;
     if (!fresh || fresh[field] === undefined) throw new Error("This field is unavailable. Check field permissions.");
@@ -243,24 +248,43 @@ export async function openBookingCommunicationEditor(state, field, onSaved) {
   } catch (error) { status.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); return; }
   form.onsubmit = async event => {
     event.preventDefault();
-    if (busy) return;
+    if (busy || uncertain) return;
     busy = true;
     input.disabled = save.disabled = true;
     status.textContent = "Saving…";
     try {
-      await recordEditLocks.check(MODULES.bookings, id);
       const latest = await crmGetRecord(MODULES.bookings, id);
       if (!latest || latest[field] === undefined) throw new Error("This field is unavailable.");
       const value = input.value;
-      if ((latest[field] || "") !== initial) throw new Error("This field changed in another session. Copy your text, then reopen the editor.");
+      if ((latest[field] || "") !== initial) {
+        const error = new Error("This field changed in another session. Your text is kept. Review the current value below.");
+        error.currentValue = latest[field] || ''; throw error;
+      }
       const result = await crmUpdateRecord(MODULES.bookings, { id, [field]: value }, { expectedRecord: latest });
       if (result.code !== "SUCCESS") throw new Error(result.message || "CRM could not save this note.");
       if (String(state.selectedBooking?.id) === id) state.selectedBooking[field] = value;
       for (const booking of state.bookings || []) if (String(booking.id) === id) booking[field] = value;
       onSaved();
       dialog.close();
-    } catch (error) { status.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); }
-    finally { busy = false; input.disabled = save.disabled = false; }
+    } catch (error) {
+      status.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again.");
+      if (Object.hasOwn(error, 'currentValue')) offerFieldConflictReview(form, error.currentValue, () => {
+        initial = error.currentValue;
+        status.textContent = 'Your text is kept. Review it, then Save when ready.';
+      });
+      if (error.resultUncertain === true) {
+        uncertain = true;
+        const submitted = input.value;
+        offerPendingWriteCheck(form, async () => {
+          const result = await crmUpdateRecord(MODULES.bookings, { id, [field]: submitted }, { reconcileOnly: true });
+          if (!result.reconciled) throw new Error('The save result is still unconfirmed. Your text is kept.');
+          if (String(state.selectedBooking?.id) === id) state.selectedBooking[field] = submitted;
+          for (const booking of state.bookings || []) if (String(booking.id) === id) booking[field] = submitted;
+          onSaved(); dialog.close();
+        }, message => { status.textContent = message; });
+      }
+    }
+    finally { busy = false; input.disabled = false; save.disabled = uncertain; }
   };
 }
 
@@ -268,6 +292,17 @@ export async function saveCommunicationNotes(field, bookingId, notes, expectedNo
   if (field === "Review_Notes") {
     return window.ReviewNotesSave.save({ executeFunction: crmExecuteFunction, bookingId,
       currentUserId, expectedNotes: expectedNotes ?? '', notes });
+  }
+  if (field === "h_Notes") {
+    parseNotesField(notes, field);
+    const latest = await crmGetRecord(MODULES.bookings, bookingId);
+    parseNotesField(latest?.[field], field);
+    if ((latest[field] ?? '') !== (expectedNotes ?? '')) throw new Error("These notes changed in another session. Reopen notes.");
+    const result = await crmUpdateRecord(MODULES.bookings, { id: String(bookingId), [field]: notes }, { expectedRecord: latest, trigger: [] });
+    if (result.code !== "SUCCESS") throw new Error(result.message || "CRM did not confirm the update. Reopen to check before retrying.");
+    const saved = await crmGetRecord(MODULES.bookings, bookingId);
+    if (saved?.[field] !== notes) throw new Error("Saved content changed or could not be verified. Reopen the editor.");
+    return { notesJson: saved[field] };
   }
   if (field !== "Accounting_Notes") throw new Error("Unsupported notes field.");
   parseCommunicationNotes(notes);
@@ -292,13 +327,13 @@ async function openNotesDialog(state, field, onSaved) {
     : 'M8 3H3v5M3 3l6 6M16 3h5v5M21 3l-6 6M8 21H3v-5M3 21l6-6M16 21h5v-5M21 21l-6-6') + '"/></svg>';
   expand.innerHTML = resizeIcon(false);
   expand.title = "Expand";
-  expand.setAttribute("aria-label", "Expand Review Notes");
+  expand.setAttribute("aria-label", "Expand " + label);
   expand.setAttribute("aria-expanded", "false");
   expand.onclick = () => {
     const expanded = dialog.classList.toggle("is-expanded");
     expand.innerHTML = resizeIcon(expanded);
     expand.title = expanded ? "Reduce" : "Expand";
-    expand.setAttribute("aria-label", expanded ? "Reduce Review Notes" : "Expand Review Notes");
+    expand.setAttribute("aria-label", (expanded ? "Reduce " : "Expand ") + label);
     expand.setAttribute("aria-expanded", String(expanded));
   };
   const headerActions = document.createElement("div");
@@ -332,8 +367,20 @@ async function openNotesDialog(state, field, onSaved) {
   };
   dialog.querySelector("[data-close]").onclick = () => { void closePanel(); };
   dialog.addEventListener("cancel", event => { event.preventDefault(); void closePanel(); });
-  dialog.addEventListener("close", () => { void recordEditLocks.release(MODULES.bookings, id).catch(() => {}); dialog.remove(); }, { once: true });
+  dialog.addEventListener("close", () => { dialog.remove(); }, { once: true });
   document.body.append(dialog);
+  const opener = document.activeElement;
+  dialog.addEventListener("close", () => { if (opener?.isConnected) opener.focus({ preventScroll: true }); }, { once: true });
+  if (field === "h_Notes") {
+    const outside = event => {
+      const bounds = dialog.getBoundingClientRect();
+      return event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom);
+    };
+    let startedOutside = false;
+    dialog.addEventListener("pointerdown", event => { startedOutside = outside(event); });
+    dialog.addEventListener("pointerup", event => { if (startedOutside && outside(event)) void closePanel(); startedOutside = false; });
+    dialog.addEventListener("pointercancel", () => { startedOutside = false; });
+  }
   dialog.showModal();
 
   const save = async (note, original, remove = false) => {
@@ -341,7 +388,6 @@ async function openNotesDialog(state, field, onSaved) {
     saving = true;
     setBusy(true); feedback.textContent = "Saving…";
     try {
-      await recordEditLocks.check(MODULES.bookings, id);
       const latest = await crmGetRecord(MODULES.bookings, id);
       if (field === "Review_Notes") {
         const repaired = await repairReviewNotes(latest?.[field], id, state.currentUserId);
@@ -352,7 +398,7 @@ async function openNotesDialog(state, field, onSaved) {
       const result = await saveCommunicationNotes(field, id, value, latest[field], state.currentUserId);
       publish(result.notesJson); draw(); feedback.textContent = result.notificationWarning || result.notificationMessage || "Saved";
     } catch (error) { feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again."); }
-    finally { saving = false; setBusy(false); }
+    finally { saving = false; feedback.className = ""; setBusy(false); }
   };
   const publish = value => {
     fresh = value;
@@ -369,7 +415,7 @@ async function openNotesDialog(state, field, onSaved) {
     list.innerHTML = legacyNotes(doc, field);
     body.replaceChildren(list);
     if (!doc.notes.length && !doc.legacyText) list.innerHTML = '<p class="muted">No notes yet.</p>';
-    for (const note of doc.notes) {
+    for (const note of orderedNotes(doc.notes)) {
       const wrapper = document.createElement("div");
       wrapper.innerHTML = renderNoteCard(note);
       const card = wrapper.firstElementChild;
@@ -391,6 +437,12 @@ async function openNotesDialog(state, field, onSaved) {
         if (!confirming) { confirming = true; remove.innerHTML = confirmDeleteIcon; remove.setAttribute("aria-label", "Confirm delete"); remove.title = "Confirm delete"; remove.classList.add("is-confirming-delete"); feedback.textContent = "Click the checkmark to confirm deletion."; return; }
         void save(note, note, true);
       });
+      if (field === "h_Notes") {
+        const pin = button(note.pinned ? "Unpin" : "Pin", () => void save({ ...note, pinned: !note.pinned }, note));
+        pin.setAttribute("aria-label", note.pinned ? "Unpin note" : "Pin note to top");
+        pin.setAttribute("aria-pressed", String(!!note.pinned));
+        actions.prepend(pin);
+      }
       actions.append(remove);
       const head = document.createElement("div"); head.className = "communication-note-head";
       head.append(card.querySelector("strong"), actions); card.prepend(head); list.append(card);
@@ -419,13 +471,10 @@ async function openNotesDialog(state, field, onSaved) {
     };
     body.append(composer);
   };
-  let editLeaseReady = false;
   const load = async () => {
     setBusy(true); feedback.className = "communication-notes-loading"; feedback.textContent = "Loading notes..."; body.replaceChildren();
     try {
-      if (!editLeaseReady) { await recordEditLocks.begin(MODULES.bookings, id); editLeaseReady = true; }
-      else await recordEditLocks.check(MODULES.bookings, id);
-      if (!dialog.isConnected || closing) { await recordEditLocks.release(MODULES.bookings, id); return; }
+      if (!dialog.isConnected || closing) return;
       const record = await crmGetRecord(MODULES.bookings, id, { reviewNotesOnly: field === "Review_Notes" });
       if (!dialog.isConnected || closing) return;
       fresh = record?.[field];

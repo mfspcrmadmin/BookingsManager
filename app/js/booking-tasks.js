@@ -1,5 +1,4 @@
 import { simplifyErrorMessage } from "./app-feedback.js";
-import { recordEditLocks } from "./record-edit-locks.js";
 import { crmSearchRecord, crmCreateRecord, crmGetRecord, crmUpdateRecord, crmGetAllUsers } from "./api.js";
 import { escapeHtml, formatDate } from "./utils.js";
 
@@ -105,7 +104,7 @@ export function openTaskEditor(taskId, bookingId, onSaved, dependencies = {}) {
   };
   dialog.querySelectorAll('[data-task-dismiss]').forEach(button => { button.onclick = () => { if (!busy) dialog.close(); }; });
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
-  dialog.addEventListener("close", () => { if (!isNew) void recordEditLocks.release("Tasks", taskId).catch(() => {}); dialog.remove(); }, { once: true });
+  dialog.addEventListener("close", () => { dialog.remove(); }, { once: true });
   dialog.addEventListener("change", event => {
     if (event.target.name?.startsWith("Reminder_")) reminderEdited = true;
     if (event.target.name === "Reminder_Enabled") {
@@ -122,7 +121,6 @@ export function openTaskEditor(taskId, bookingId, onSaved, dependencies = {}) {
     event.preventDefault();
     if (busy || !initial || !isCurrent()) return;
     try {
-      if (!isNew) await recordEditLocks.check("Tasks", taskId);
       const fields = Object.fromEntries(new FormData(form));
       if (!isNew) {
         fields.Reminder_Edited = reminderEdited;
@@ -144,8 +142,7 @@ export function openTaskEditor(taskId, bookingId, onSaved, dependencies = {}) {
   dialog.showModal();
   (async () => {
     try {
-      if (!isNew) await recordEditLocks.begin("Tasks", taskId);
-      if (!isCurrent()) { if (!isNew) await recordEditLocks.release("Tasks", taskId); return; }
+      if (!isCurrent()) return;
       const fresh = isNew
         ? { Subject: "", Due_Date: "", Priority: "Normal", Status: "Not Started", Description: "" }
         : await (dependencies.get || crmGetRecord)("Tasks", taskId);

@@ -142,7 +142,7 @@ export function enhanceLookup(select) {
 export function initInterfaceSystem() {
   const groups = [
     [".page-tabs", {"tab-booking":"manage-booking-panel","tab-services":"manage-services-panel","tab-emails":"manage-emails-panel","tab-tasks":"manage-tasks-panel","tab-payments":"manage-payments-panel","tab-reports":"manage-reports-panel","summary-view-communication":"manage-booking-panel"}],
-    [".summary-mode-switch--details", {"summary-view-basic":"summary-content","summary-view-financial":"summary-content","summary-view-travelers":"summary-travelers-view"}],
+    [".summary-mode-switch--details", {"summary-view-basic":"summary-content","summary-view-financial":"summary-content","summary-view-travelers":"summary-travelers-view","summary-view-special":"summary-content"}],
     [".service-detail-tabs", {"service-detail-tab-basic":"service-detail-content","service-detail-tab-financial":"service-detail-content","service-detail-tab-step":"service-detail-content"}],
     [".mail-status-switch", {"mail-filter-draft":"active-mail-list","mail-filter-sent":"active-mail-list"}],
     [".payments-tabs, .payments-subtabs", {"payment-tab-travelers":"payment-travelers-panel","payment-tab-refunds":"payment-refunds-panel","payment-tab-prepayments":"payment-prepayments-panel","payment-tab-card-purchases":"payment-card-purchases-panel","payment-tab-renfe":"payment-renfe-panel"}]

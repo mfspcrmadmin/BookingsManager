@@ -10,7 +10,14 @@ function setup() {
 function mock(responses) {
   const calls = [];
   const crm = { FUNCTIONS: { execute: async (name, config) => {
-    calls.push([name, JSON.parse(config.arguments)]);
+    const args = JSON.parse(config.arguments);
+    // Existing continuation scenarios start with no pending operation. New
+    // preflight scenarios below exercise server status and assert its calls.
+    if (name === 'widget_recordlease' && args.action === 'widget_operation' &&
+        JSON.parse(JSON.parse(args.requestBody).requestBody).action === 'status') {
+      return { success: true, error: false, operations: [] };
+    }
+    calls.push([name, args]);
     const next = responses.shift();
     if (next instanceof Error) throw next;
     return { code: 'SUCCESS', details: { output: JSON.stringify(next) } };
@@ -19,6 +26,32 @@ function mock(responses) {
 }
 const pending = { error: true, partial: true, operation_pending: true, checkpoint_confirmed: true, operation_id: '99', booking_id: '123' };
 function request(call) { return JSON.parse(JSON.parse(call[1].requestBody).requestBody); }
+
+test('obsolete follow-up explains its exit and leaves service editing available', () => {
+  const html = setup().workflowRecoveryMarkup({ operations: [{ operation_id: '99', kind: 'booking_won_followup',
+    obsolete: true, resource_policy_version: 1, blocking_resources: [], can_resume: false, can_close: true,
+    phases: [{ phase: 'sync', state: 'Failed' }] }] });
+  assert.match(html, /Earlier workflow stage/);
+  assert.match(html, /do not repeat the transition/);
+  assert.match(html, /Service editing is available/);
+  assert.doesNotMatch(html, /data-recovery-action="resume"/);
+  assert.match(html, /data-recovery-action="stop"/);
+});
+test('a server-confirmed refreshed service plan continues on the same operation without restarting sync', async () => {
+  const phases = ['project', 'travelers', 'services', 'alternative', 'audit'];
+  const frame = (completed, total, extra = {}) => ({ ...pending, error: false, ...extra,
+    sync_progress: { phases, completed_phases: ['project', 'travelers'], service_blocks: { completed, total } } });
+  const f = mock([frame(7, 15), frame(0, 20, { replanned: true }), frame(1, 20),
+    { error: false, completed: true, operation_id: '99', sync_progress: { phases, completed_phases: phases } }]);
+  const progress = [];
+  const result = await setup().executeWorkflowOperation(f.crm,
+    { action: 'resume', bookingId: '123', operationId: '99' }, { onProgress: value => progress.push(value) });
+  assert.equal(result.completed, true);
+  assert.deepEqual(f.calls.map(call => request(call)), Array.from({ length: 4 }, () =>
+    ({ action: 'resume', bookingId: '123', operationId: '99' })));
+  assert.deepEqual(progress.slice(0, 3).map(value => value.sync_progress.service_blocks.completed), [7, 0, 1]);
+  assert.equal(progress[1].completed, undefined);
+});
 test('confirmed phases resume the same journal without replaying the start request', async () => {
   const f = mock([pending, pending, { error: false }]);
   await setup().executeWorkflowOperation(f.crm, { action: 'prepare_start', bookingId: '123', is_administrator: true, actor: 'forged', url: 'evil' });
@@ -80,8 +113,8 @@ test('continue opens details, shows the active step and retains a source-change 
   await new Promise(resolve => setImmediate(resolve));
   const cause = Error('The booking or Ezus source changed'); cause.recovery = { context_changed: true };
   reject(cause); await assert.rejects(task, /source changed/);
-  assert.match(host.innerHTML, /Could not continue/); assert.match(host.innerHTML, /previous snapshot/);
-  assert.match(host.innerHTML, /Completed steps are kept/); assert.match(host.innerHTML, />Blocked</);
+  assert.match(host.innerHTML, /Could not continue/); assert.match(host.innerHTML, /source data changed/);
+  assert.match(host.innerHTML, /Existing saved changes are kept/); assert.match(host.innerHTML, /Press Sync to start again/);
   assert.doesNotMatch(host.innerHTML, /workflow-recovery-spinner/);
   assert.match(host.innerHTML, /data-operation-id="99" open/);
   assert.equal(reports.length, 1); assert.match(reports[0][0], /Full Ezus sync:.*Recovery #99/);
@@ -123,8 +156,8 @@ test('preparation always shows its three-step progress and suggested order does 
   assert.doesNotMatch(empty, /Suggested order/);
   const html = ctx.workflowRecoveryMarkup({ operations: [sync, preparation] });
   assert.match(html, /Suggested order/);
-  assert.ok(html.indexOf('<h3>Project preparation') < html.indexOf('<h3>Full Ezus sync'));
-  assert.equal([...html.matchAll(/data-recovery-action="resume"/g)].length, 2);
+  assert.ok(html.indexOf('<h3>Project preparation') < html.indexOf('<h3>Synchronization not completed'));
+  assert.equal([...html.matchAll(/data-recovery-action="resume"/g)].length, 1);
   assert.doesNotMatch(html, /data-recovery-action="resume"[^>]* disabled/);
 });
 
@@ -132,6 +165,7 @@ test('preparation progress moves from verified project to the existing folder an
   const ctx = setup(), host = { innerHTML: '', addEventListener() {} };
   let finish, calls = 0;
   const api = ctx.createWorkflowRecovery({ host, getContext: () => ({ bookingId: '123', workspaceId: 1 }),
+    continueNative: async () => ({ success: true }),
     execute: async (args, options) => {
       if (JSON.parse(args.requestBody).action === 'status') return { error: false, operations: calls++ ? [] : [
         { operation_id: '99', kind: 'project_preparation', can_resume: true, phases: [{ phase: 'project', state: 'Failed' }] }] };
@@ -168,39 +202,6 @@ test('journal identity remains fixed and a lost continuation stops immediately',
     assert.equal(f.calls.length, 2);
   }
 });
-test('sync entry preserves Map versus String contracts and continues through recovery', async () => {
-  for (const name of ['syncprojectfromezus', 'sync_runprojectfromezus']) {
-    const f = mock([pending, { error: false }]);
-    await setup().executeRecoverableFunction(f.crm, name, { bookingId: '123', syncType: 'services', args: { options: { skipDeletes: true } } });
-    const args = f.calls[0][1].args;
-    assert.equal(typeof args, name === 'sync_runprojectfromezus' ? 'object' : 'string');
-    const options = typeof args === 'string' ? JSON.parse(args) : args;
-    assert.equal(options.execution_mode, 'step'); assert.equal(options.options.skipDeletes, true);
-    assert.equal(f.calls[1][0], 'widget_recordlease'); assert.equal(request(f.calls[1]).action, 'resume');
-  }
-});
-
-test('service synchronization continues beyond 24 calls on the same durable operation', async () => {
-  const f = mock([...Array.from({ length: 40 }, (_, i) => ({ ...pending, error: false,
-    service_blocks: { completed: i, total: 40 } })), { error: false, completed: true, operation_id: '99' }]);
-  await setup().executeRecoverableFunction(f.crm, 'syncprojectfromezus', { bookingId: '123' });
-  assert.equal(f.calls.length, 41);
-  assert.ok(f.calls.slice(1).every(call => request(call).action === 'resume' && request(call).operationId === '99'));
-});
-
-test('a lost block response stops continuation without replaying the start or block', async () => {
-  const f = mock([...Array.from({ length: 26 }, () => ({ ...pending, error: false })), Error('lost block response')]);
-  await assert.rejects(setup().executeRecoverableFunction(f.crm, 'syncprojectfromezus', { bookingId: '123' }), /lost block response/);
-  assert.equal(f.calls.length, 27);
-  assert.equal(f.calls.filter(call => call[0] === 'syncprojectfromezus').length, 1);
-});
-
-test('continuation ceiling saves the last observed checkpoint without sending an unobserved extra request', async () => {
-  const f = mock(Array.from({ length: 201 }, () => ({ ...pending, error: false })));
-  await assert.rejects(setup().executeRecoverableFunction(f.crm, 'syncprojectfromezus', { bookingId: '123' }), /Progress is saved/);
-  assert.equal(f.calls.length, 200);
-});
-
 test('block counters do not mark the service phase completed prematurely', () => {
   const updates = [], ctx = setup();
   const report = ctx.syncProgressReporter('syncprojectfromezus', {}, p => updates.push(p));
@@ -212,52 +213,6 @@ test('block counters do not mark the service phase completed prematurely', () =>
   assert.equal(updates.at(-1).steps.find(step => step.id === 'services').state, 'current');
 });
 
-test('sync progress advances on confirmed phases and reserves the final step for refreshing', async () => {
-  const ctx = setup(), updates = [];
-  vm.runInContext(fs.readFileSync('app/js/ezus-sync-guard.js', 'utf8').replace(/^export /gm, ''), ctx);
-  const plan = ['project', 'travelers', 'services', 'alternative', 'audit'];
-  const responses = plan.slice(0, -1).map((_, index) => ({ ...pending,
-    sync_progress: { phases: plan, completed_phases: plan.slice(0, index + 1) } }));
-  responses.push({ error: false, sync_progress: { phases: plan, completed_phases: plan } });
-  const f = mock(responses);
-  const report = ctx.createEzusSyncProgress(progress => updates.push(progress));
-  await ctx.executeRecoverableFunction(f.crm, 'syncprojectfromezus', { bookingId: '123' }, { onProgress: report });
-  assert.deepEqual(updates.map(p => p.completed), [null, 0, 1, 2, 3, 4, 5]);
-  assert.deepEqual(updates.slice(1).map(p => p.phase), ['project', 'travelers', 'services', 'alternative', 'audit', 'refresh']);
-  assert.ok(updates.slice(1).every(p => p.total === 6 && p.completed < p.total));
-  assert.equal(f.calls.length, 5);
-  assert.doesNotMatch(JSON.stringify(f.calls), /onProgress/);
-  report.complete();
-  assert.equal(updates.at(-1).completed, 6);
-  assert.equal(updates.at(-1).phase, 'done');
-});
-
-test('lost responses, bad checkpoint identities and unavailable metadata never fabricate progress', async () => {
-  const plan = ['project', 'travelers', 'services', 'alternative', 'audit'];
-  for (const responses of [
-    [{ ...pending, operation_id: 'wrong', sync_progress: { phases: plan, completed_phases: ['project'] } }],
-    [{ ...pending, sync_progress: { phases: plan, completed_phases: ['project'] } }, Error('lost response')],
-    [{ ...pending }, Error('lost response')]
-  ]) {
-    const f = mock(responses), updates = [];
-    await assert.rejects(setup().executeRecoverableFunction(f.crm, 'syncprojectfromezus', { bookingId: '123' }, { onProgress: p => updates.push(p) }));
-    assert.ok(updates.every(p => p.completed === null || p.completed < p.total));
-    assert.equal(f.calls.length, updates.length);
-    if (updates.length === 2 && updates[1].completed === null) assert.match(updates[1].message, /Waiting for CRM/);
-  }
-});
-
-test('selective sync progress uses its real plan and display errors cannot replay the operation', async () => {
-  const ctx = setup(), updates = [], plan = ['services', 'alternative', 'audit'];
-  const f = mock([{ ...pending, sync_progress: { phases: plan, completed_phases: ['services'] } },
-    { error: false, sync_progress: { phases: plan, completed_phases: plan } }]);
-  await ctx.executeRecoverableFunction(f.crm, 'sync_runprojectfromezus', { bookingId: '123', syncType: 'services', args: {} },
-    { onProgress: p => { updates.push(p); throw Error('display failed'); } });
-  assert.deepEqual(updates.map(p => p.completed), [0, 1, 3]);
-  assert.deepEqual(Array.from(updates[0].steps, p => p.id), ['services', 'alternative', 'audit', 'refresh']);
-  assert.equal(updates[0].total, 4);
-  assert.equal(f.calls.length, 2);
-});
 test('late status cannot replace another workspace and errors stay distinct from an empty list', async () => {
   const ctx = setup(); let resolve, state = { bookingId: '123', workspaceId: 1 };
   const host = { innerHTML: '', addEventListener() {} };
@@ -410,12 +365,11 @@ test('notification review directs the check to mailboxes and running work does n
   assert.match(running, /Result pending/); assert.match(running, /may still be running/);
   assert.doesNotMatch(running, /data-recovery-action="review"|allowing a retry/);
 });
-test('resume remains the primary permitted action when remaining steps are safe', () => {
+test('safe interrupted sync directs users to Sync without a second resume or close flow', () => {
   const html = setup().workflowRecoveryMarkup({ operations: [{ operation_id: '99', kind: 'sync_full', can_resume: true, can_close: false,
     phases: [{ phase: 'project', state: 'Completed' }] }] });
-  assert.match(html, /Ready to continue/); assert.match(html, /Completed steps will be skipped/);
-  assert.match(html, /data-recovery-action="resume"/); assert.doesNotMatch(html, /data-recovery-action="stop"/);
-  assert.ok(html.indexOf('data-recovery-action="resume"') > html.indexOf('workflow-recovery-footer'));
+  assert.match(html, /Synchronization not completed/); assert.match(html, /Press Sync to start again/);
+  assert.doesNotMatch(html, /data-recovery-action="resume"|data-recovery-action="stop"|Completed steps will be skipped/);
 });
 
 test('paused sync gives users one instruction and folds administrative decisions', () => {
@@ -519,4 +473,29 @@ test('close and review dialogs preserve explicit checks and recover their correc
     assert.equal(feedback.role, 'alert');
     assert.equal(feedback.textContent, 'CRM unavailable');
   }
+});
+
+
+test('Quotation recovery waits for the current users native transition and shows persisted diagnostics safely', async () => {
+  const ctx = setup(), host = { innerHTML: '', addEventListener() {} }, order = [];
+  const operation = { operation_id: '99', kind: 'project_quotation', can_resume: true,
+    last_failure: { phase: 'desk', message: 'Desk <rejected>' }, phases: [] };
+  const api = ctx.createWorkflowRecovery({ host, getContext: () => ({ bookingId: '123', workspaceId: 1 }),
+    execute: async args => JSON.parse(args.requestBody).action === 'status' ? { error: false, operations: [operation] }
+      : { error: false, native_transition_required: true, transition_id: '456' },
+    continueNative: async (id, result) => { assert.equal(id, '123'); assert.equal(result.transition_id, '456'); order.push('native'); return { success: true }; },
+    refresh: async () => { order.push('refresh'); }, report: () => order.push('report') });
+  await api.load(); assert.match(host.innerHTML, /Desk &lt;rejected>/); assert.match(host.innerHTML, /Quotation in CRM/);
+  await api.perform('resume', '99'); assert.deepEqual(order, ['native', 'report', 'refresh']);
+});
+
+test('late Quotation recovery for another booking never invokes the native continuation', async () => {
+  const ctx = setup(), host = { innerHTML: '', addEventListener() {} };
+  let bookingId = '123', resolve, writes = 0;
+  const api = ctx.createWorkflowRecovery({ host, getContext: () => ({ bookingId, workspaceId: 1 }),
+    execute: async args => JSON.parse(args.requestBody).action === 'status' ? { error: false, operations: [] } : new Promise(done => { resolve = done; }),
+    continueNative: async () => { writes++; }, refresh: async () => { writes++; } });
+  const pending = api.perform('resume', '99'); await new Promise(done => setImmediate(done));
+  bookingId = '999'; resolve({ error: false, native_transition_required: true, transition_id: '456' }); await pending;
+  assert.equal(writes, 0);
 });

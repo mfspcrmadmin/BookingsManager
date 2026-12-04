@@ -1,4 +1,5 @@
 import { requirePaymentSettlement } from "./payment-settlement.js";
+import { syncServiceStatusDropdown } from "./service-status-dropdown.js";
 import { pendingCardPurchaseCreation, completeCardPurchaseCreation, finishCardPurchaseCreation, cardPurchaseCreationDisposition, discardUnsentCardPurchaseCreation, cardPurchaseCreationSummary } from "./card-purchase-creation.js";
 import { crmCreateRecord, crmExecuteFunction, crmGetAllRecords, crmGetRecord, crmSearchRecord, crmUpdateRecord } from "./api.js";
 import { MODULES } from "./constants.js";
@@ -177,9 +178,9 @@ function openCancellationDialog() {
   dialog.querySelector("[data-back]").onclick = function () { dialog.remove(); onOpenBookingReportDialog(); };
   dialog.querySelector(".booking-action-dialog-backdrop").onclick = function () { dialog.remove(); };
   dialog.querySelector("form").addEventListener("submit", async function (event) {
-    event.preventDefault(); const button = event.currentTarget.querySelector('[type="submit"]'); if (button.disabled) return; const payload = Object.fromEntries(new FormData(event.currentTarget)); button.disabled = true;
+    event.preventDefault(); const button = event.currentTarget.querySelector('[type="submit"]'); if (button.disabled) return; const payload = Object.fromEntries(new FormData(event.currentTarget)); button.disabled = true; button.setAttribute("aria-busy", "true");
     try { setBookingReportActor(payload, state); const result = extractPrepaymentResult(await crmExecuteFunction("customapi_createreportcancellation", { requestBody: JSON.stringify(payload) })); showBookingReportOutcome(result, "Cancellation"); dialog.remove(); }
-    catch (error) { setError(elements, error.message || "Could not create the cancellation."); } finally { button.disabled = false; }
+    catch (error) { setError(elements, error.message || "Could not create the cancellation."); } finally { button.disabled = false; button.setAttribute("aria-busy", "false"); }
   });
 }
 
@@ -234,6 +235,7 @@ function openChangeRequestDialog() {
     if (submitButton.disabled) return;
     const payload = Object.fromEntries(new FormData(event.currentTarget));
     submitButton.disabled = true;
+    submitButton.setAttribute("aria-busy", "true");
     submitButton.textContent = "Submitting…";
     try {
       setBookingReportActor(payload, state);
@@ -245,6 +247,7 @@ function openChangeRequestDialog() {
       setError(elements, error && error.message ? error.message : "Could not create the change request.");
     } finally {
       submitButton.disabled = false;
+      submitButton.setAttribute("aria-busy", "false");
       submitButton.textContent = "Submit";
     }
   });
@@ -551,14 +554,6 @@ async function hydrateCardPurchaseAccounts() {
     return;
   }
 
-  if (state.paymentAccountsLoaded) {
-    renderPaymentAccountSelect({
-      options: state.paymentAccountOptions,
-      errorMessage: state.paymentAccountsError
-    });
-    return;
-  }
-
   state.paymentAccountsLoading = true;
   renderPaymentAccountSelect({
     loading: true,
@@ -586,13 +581,11 @@ async function hydrateCardPurchaseAccounts() {
 async function loadAllPaymentAccountRecords() {
   const aggregated = [];
   const perPage = 100;
-  const fields = ["Name", "Card_Holder", "Owner_Type", "Record_Status__s"].join(",");
+  const criteria = "(Owner_Type:equals:Own)and(Method_Type:equals:Card)";
 
   for (var page = 1; page <= 10; page += 1) {
     var pageRecords = await withTimeout(
-      crmGetAllRecords(MODULES.paymentAccounts, page, perPage, {
-        fields: fields
-      }),
+      crmSearchRecord(MODULES.paymentAccounts, criteria, page, perPage),
       ZOHO_SDK_TIMEOUT_MS,
       "Payment accounts load timed out"
     );
@@ -606,6 +599,7 @@ async function loadAllPaymentAccountRecords() {
     if (pageRecords.length < perPage) {
       break;
     }
+    if (page === 10) throw new Error("The card account list exceeded the loading limit. Contact Administration.");
   }
 
   return aggregated;
@@ -616,7 +610,7 @@ function buildPaymentAccountOptions(records) {
     const ownerType = normalizeComparableText(record && record.Owner_Type);
     const recordStatus = normalizeComparableText(record && record.Record_Status__s);
 
-    return ownerType === "own" && recordStatus !== "trash";
+    return ownerType === "own" && normalizeComparableText(record && record.Method_Type) === "card" && recordStatus !== "trash";
   }).map(function (record) {
     const cardHolder = record && record.Card_Holder && typeof record.Card_Holder === "object" ? record.Card_Holder : {};
     return {
@@ -634,34 +628,16 @@ function buildPaymentAccountOptions(records) {
 }
 
 function resolveDefaultPaymentAccountValue(options) {
-  const currentUserId = String(state.currentUserRelationshipUserId || state.currentUserId || "").trim();
-  const currentUserName = normalizeComparableText(state.currentUserName || "");
+  const currentUserId = String(state.currentUserId || state.currentUserRelationshipUserId || "").trim();
   const currentUserEmail = normalizeComparableText(state.currentUserEmail || "");
-
-  for (var index = 0; index < (options || []).length; index += 1) {
-    var option = options[index];
-
-    if (!option) {
-      continue;
-    }
-
-    if (currentUserId && option.cardHolderId === currentUserId) {
-      return option.value;
-    }
-
-    if (currentUserEmail && normalizeComparableText(option.cardHolderEmail) === currentUserEmail) {
-      return option.value;
-    }
-
-    if (currentUserName && normalizeComparableText(option.cardHolderName) === currentUserName) {
-      return option.value;
-    }
-  }
-
-  return "";
+  const byId = (options || []).find(option => currentUserId && option.cardHolderId === currentUserId);
+  if (byId) return byId.value;
+  const byEmail = (options || []).find(option => currentUserEmail && !option.cardHolderId && normalizeComparableText(option.cardHolderEmail) === currentUserEmail);
+  return byEmail ? byEmail.value : "";
 }
 
 function renderPaymentAccountSelect(config) {
+  enhanceCardAccountSelect();
   const settings = config || {};
   const options = Array.isArray(settings.options) ? settings.options : [];
   const isLoading = Boolean(settings.loading);
@@ -674,7 +650,7 @@ function renderPaymentAccountSelect(config) {
   if (isLoading) {
     elements.cardPurchasePaymentAccount.innerHTML = '<option value="">Loading payment accounts...</option>';
     elements.cardPurchasePaymentAccount.disabled = true;
-    elements.cardPurchaseAccountStatus.textContent = "Loading own payment accounts...";
+    elements.cardPurchaseAccountStatus.textContent = "Loading own card accounts...";
     elements.cardPurchaseAccountStatus.className = "booking-form-help";
     return;
   }
@@ -690,7 +666,7 @@ function renderPaymentAccountSelect(config) {
   if (!options.length) {
     elements.cardPurchasePaymentAccount.innerHTML = '<option value="">No own payment accounts available</option>';
     elements.cardPurchasePaymentAccount.disabled = true;
-    elements.cardPurchaseAccountStatus.textContent = "Only payment accounts with Owner Type set to Own are available here.";
+    elements.cardPurchaseAccountStatus.textContent = "Only payment accounts with Owner Type set to Own and Method set to Card are available here.";
     elements.cardPurchaseAccountStatus.className = "booking-form-help";
     return;
   }
@@ -698,12 +674,29 @@ function renderPaymentAccountSelect(config) {
   const defaultValue = resolveDefaultPaymentAccountValue(options);
   elements.cardPurchasePaymentAccount.innerHTML = '<option value="">Select a card payment account...</option>' + options.map(function (option) {
     return '<option value="' + escapeHtml(option.value) + '"' + (option.value === defaultValue ? " selected" : "") + ">" +
-      escapeHtml(option.label) +
+      escapeHtml(option.label + " · " + (option.cardHolderName || "Unassigned")) +
       "</option>";
   }).join("");
   elements.cardPurchasePaymentAccount.disabled = false;
   elements.cardPurchaseAccountStatus.textContent = "";
   elements.cardPurchaseAccountStatus.className = "booking-form-help";
+}
+
+function enhanceCardAccountSelect() {
+  const select = elements.cardPurchasePaymentAccount;
+  if (!select?.ownerDocument) return;
+  const control = syncServiceStatusDropdown(select, { enhance: true, plain: true, multiline: true, searchable: true, label: "Card Payment Account" });
+  if (!control || select.dataset.cardAccountEnhanced) return;
+  select.dataset.cardAccountEnhanced = "true";
+  const trigger = select.ownerDocument.getElementById(select.id + "-trigger");
+  trigger.classList.add("card-account-trigger");
+  trigger.setAttribute("aria-required", "true");
+  trigger.setAttribute("aria-describedby", "card-purchase-account-status");
+  const menu = select.ownerDocument.getElementById(select.id + "-options");
+  menu.classList.add("card-account-menu");
+  // Keep option clicks outside the implicit wrapping label activation.
+  select.closest("label")?.after(menu);
+  select.addEventListener("invalid", event => { event.preventDefault(); control.open(); });
 }
 
 function withTimeout(promise, timeoutMs, timeoutMessage) {

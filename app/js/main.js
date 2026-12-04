@@ -90,5 +90,13 @@ initFloatingLayer();
 initQueueDropdowns();
 initInterfaceSystem();
 initServiceTravelers();
-configureEditingRecovery(() => [state.selectedBookingId, state.activeTab, state.selectedServiceId, state.selectedDraftRecordId].join(":"));
+configureEditingRecovery(() => [state.selectedBookingId, state.activeTab, state.selectedServiceId, state.selectedDraftRecordId].join(":"), detail => {
+  if (detail.module === 'Deals') return String(detail.id) === String(state.selectedBookingId);
+  if (detail.module === 'Booking_Services') return String(detail.id) === String(state.selectedServiceId);
+  if (detail.module === 'Communications') return (state.emailDrafts || []).some(row =>
+    String(row.communication_id) === String(detail.id) && String(row.id || row.draft_id) === String(state.selectedDraftRecordId));
+  return [...document.querySelectorAll('[data-edit-resource], [data-edit-resources]')].some(node =>
+    node.isConnected && !node.closest('[hidden]') && (node.dataset.editResource === detail.module + ':' + detail.id ||
+      node.dataset.editResources && JSON.parse(node.dataset.editResources).includes(detail.module + ':' + detail.id)));
+});
 init();

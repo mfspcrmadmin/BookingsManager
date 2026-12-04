@@ -8,7 +8,7 @@ const failure = { code: 'INVALID_DATA', status: 'error', message: 'Invalid URL',
 function setup(response, rejected = false) {
   const calls = [];
   const send = async request => { calls.push(request); if (rejected) throw response; return response; };
-  const context = vm.createContext({ recordEditLocks: require("./helpers/record-edit-locks.cjs"), ZOHO: { CRM: { API: { updateRecord: send, insertRecord: send, getRecord: async () => ({ data: [{ id: "123", Modified_Time: "v1" }] }) } } } });
+  const context = vm.createContext({ recordEditLocks: require("./helpers/record-edit-locks.cjs"), ZOHO: { CRM: { API: { updateRecord: send, insertRecord: send, getRecord: async () => ({ data: [{ id: "123", Modified_Time: "v1", Axus_Link: "https://old.example" }] }) } } } });
   context.extractRecords = value => value?.data || [];
   vm.runInContext(api, context);
   return { context, calls };
@@ -46,10 +46,10 @@ test('updates reject a success acknowledgement for another record', async () => 
   await assert.rejects(f.context.crmUpdateRecord('Deals', { id: '123' }), error => error.resultUncertain);
 });
 
-test('stale or missing edit versions reject before a CRM update', async () => {
-  for (const expectedRecord of [{ Modified_Time: 'old-version' }, {}]) {
+test('missing versions or missing submitted baseline fields reject before a CRM update', async () => {
+  for (const expectedRecord of [{ Modified_Time: 'v1' }, {}]) {
     const f = setup({ data: [success] });
-    await assert.rejects(f.context.crmUpdateRecord('Deals', { id: '123' }, { expectedRecord }), error => error.code === 'CRM_VERSION_CONFLICT' && error.resultUncertain === false);
+    await assert.rejects(f.context.crmUpdateRecord('Deals', { id: '123', Axus_Link: 'https://new.example' }, { expectedRecord }), error => error.code === 'CRM_VERSION_CONFLICT' && error.resultUncertain === false);
     assert.equal(f.calls.length, 0);
   }
 });

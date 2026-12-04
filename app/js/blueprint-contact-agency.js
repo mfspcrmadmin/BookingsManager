@@ -6,7 +6,7 @@ function lookupId(value) {
 
 export function isCreateEzusTransition(transition) {
   const name = String(transition && (transition.name || transition.next_field_value) || "").trim();
-  return /^create\s+(?:in\s+)?ezus(?:\s+project)?$/i.test(name);
+  return String(transition?.id || "") === "616617000135728037" || /^create\s+(?:in\s+)?ezus(?:\s+project)?$/i.test(name);
 }
 
 export async function validateCreateInEzusAgency(transition, bookingId) {

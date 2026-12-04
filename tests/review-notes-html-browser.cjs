@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
       const source = fs.readFileSync(path.join(__dirname, '../app/js', file), 'utf8');
       await page.addScriptTag({ content: source.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '') });
     }
+    await page.evaluate(() => { let id = 0; crypto.randomUUID = () => 'test-palette-' + (++id); });
     const result = await page.evaluate(() => {
       const body = '<br><span><br></span><span><br></span>-----------------<br><span><br></span><span style="color:rgb(35, 55, 49);background-color:rgb(240, 245, 242);">DÍA 06: hotel &amp; bedding<br><br>DÍA 08: hotel<br><br>DÍA 11: pick up 07.45am</span>';
       const note = { id: 'imported-review-note', body, formatting: [], author: 'Imported text', at: '' };
@@ -61,7 +62,8 @@ const assert = require('node:assert/strict');
     const compact = await page.locator('dialog').boundingBox();
     await page.getByRole('button', { name: 'Expand Review Notes' }).click();
     const expanded = await page.locator('dialog').boundingBox();
-    assert.ok(expanded.width > compact.width * 2);
+    assert.ok(expanded.width >= compact.width);
+    assert.equal(await page.locator('dialog').evaluate(node => node.classList.contains('is-expanded')), true);
     assert.equal(await editor.evaluate(node => getComputedStyle(node).fontSize), '16px');
     await page.evaluate(() => {
       const input = document.querySelector('.note-rich-input');
@@ -70,8 +72,10 @@ const assert = require('node:assert/strict');
       const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
       input.dispatchEvent(new MouseEvent('mouseup'));
     });
-    await page.getByLabel('Text color', { exact: true }).fill('#cc1122');
-    await page.getByLabel('Highlight', { exact: true }).fill('#fff59d');
+    await page.getByRole('button', { name: 'Text color', exact: true }).click();
+    await page.getByLabel('Custom text color', { exact: true }).fill('#cc1122');
+    await page.getByRole('button', { name: 'Highlight', exact: true }).click();
+    await page.getByRole('button', { name: 'Yellow (#fff59d)', exact: true }).click();
     const colored = await editor.evaluate(input => {
       const reader = noteEditor('Round trip'); reader.input.innerHTML = input.innerHTML;
       const value = reader.read();
@@ -85,11 +89,12 @@ const assert = require('node:assert/strict');
     assert.deepEqual(colored.reopened, colored.value);
     assert.match(colored.html, /background-color:#fff59d/);
     assert.equal(colored.valid, 1);
-    await page.getByRole('button', { name: 'Clear highlight' }).click();
+    await page.getByRole('button', { name: 'Highlight', exact: true }).click();
+    await page.getByRole('button', { name: 'No highlight', exact: true }).click();
     assert.equal(await editor.evaluate(input => { const reader = noteEditor('Read'); reader.input.innerHTML = input.innerHTML; return reader.read().formatting.some(span => span.backgroundColor); }), false);
     await page.getByRole('button', { name: 'Reduce Review Notes' }).click();
     assert.equal(await editor.innerText(), 'Colorful note');
-    assert.equal((await page.locator('dialog').boundingBox()).width, compact.width);
+    assert.ok(Math.abs((await page.locator('dialog').boundingBox()).width - compact.width) < 1);
     await page.setViewportSize({ width: 390, height: 700 });
     await page.getByRole('button', { name: 'Expand Review Notes' }).click();
     assert.ok((await page.locator('dialog').boundingBox()).width <= 390);

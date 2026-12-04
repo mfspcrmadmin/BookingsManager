@@ -1,6 +1,7 @@
 import { crmGetRecord, crmSearchRecord, crmUpdateRecord, crmExecuteFunction } from "./api.js";
 import { getLookupName } from "./utils.js";
 import { initializeEzusDateRange } from "./ezus-date-range.js";
+import { validateBookingDates } from "./booking-dates.js";
 
 export const EZUS_BOOKING_FIELDS = ["Deal_Name", "Account_Name", "Contact_Name", "Arrival_Date", "Departure_Date", "Travellers_Number", "referencePrefix"];
 
@@ -20,15 +21,7 @@ export function validateEzusBookingDetails(values) {
   if (data.Deal_Name.length > 120) throw invalid("Deal_Name", "Booking name must be 120 characters or fewer.");
   if (!data.Account_Name.id) throw invalid("Account_Name", "Select a client from the search results.");
   if (!data.Contact_Name.id) throw invalid("Contact_Name", "Select a contact from the search results.");
-  for (const key of ["Arrival_Date", "Departure_Date"]) {
-    const value = data[key];
-    if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) {
-      throw invalid(key, "Enter a valid " + (key === "Arrival_Date" ? "arrival" : "departure") + " date.");
-    }
-  }
-  if (data.Arrival_Date && data.Departure_Date && data.Departure_Date < data.Arrival_Date) throw invalid("Departure_Date", "Departure date cannot be before arrival date.");
-  const tripDays = (Date.parse(data.Departure_Date) - Date.parse(data.Arrival_Date)) / 86400000 + 1;
-  if (tripDays > 40) throw invalid("Departure_Date", "Ezus creation supports up to 40 days, including arrival and departure. For a longer trip, arrange creation directly in Ezus.");
+  validateBookingDates(data, 40);
   if (data.Travellers_Number !== null && (!Number.isInteger(data.Travellers_Number) || data.Travellers_Number < 0 || data.Travellers_Number > 999999999)) {
     throw invalid("Travellers_Number", "Travelers number must be a whole number between 0 and 999999999.");
   }
@@ -52,6 +45,15 @@ export async function saveEzusBookingDetails(bookingId, values, assertCurrent) {
     throw new Error(result?.message || "CRM did not confirm the booking update. The transition has not been executed.");
   }
   assertCurrent();
+  // A successful update envelope does not prove that CRM retained both dates.
+  // Do not create an Ezus project or journal until the persisted dates match.
+  const saved = await crmGetRecord("Deals", bookingId);
+  assertCurrent();
+  if (!saved || String(saved.id) !== String(bookingId)) throw new Error("Could not verify the saved booking details. No project was created. Reopen this form before trying again.");
+  const persistedDates = validateBookingDates(saved, 40);
+  for (const key of ["Arrival_Date", "Departure_Date"]) {
+    if (persistedDates[key] !== data[key]) throw Object.assign(new Error("CRM did not retain the selected " + (key === "Arrival_Date" ? "arrival" : "departure") + " date. Review that field and save it again before creating the project."), { field: key, stage: "validate_dates", requires_input: true });
+  }
   return data;
 }
 
@@ -282,6 +284,12 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
     error.hidden = true;
     recovery.hidden = true;
     if (!form.reportValidity()) {
+      try { validateBookingDates({ Arrival_Date: form.elements.Arrival_Date.value, Departure_Date: form.elements.Departure_Date.value }, 40); }
+      catch (cause) {
+        dialog.querySelector("[data-error-title]").textContent = "Complete the booking dates";
+        showFieldError(cause.field, cause.message);
+        fail(cause.message);
+      }
       form.querySelector(":invalid")?.focus();
       return;
     }
@@ -304,7 +312,22 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
       showResult("success", "", result.booking);
     } catch (cause) {
       const message = cause.message || "Could not continue. Check the booking details and try again.";
-      if (busy) {
+      if (cause.field && fieldErrors[cause.field]) {
+        dialog.querySelector("[data-result]").hidden = true;
+        dialog.querySelector("[data-spinner]").hidden = true;
+        dialog.querySelector("[data-intro]").hidden = false;
+        fieldset.hidden = false;
+        fieldset.disabled = false;
+        submit.hidden = false;
+        submit.textContent = "Create project";
+        close.textContent = "Cancel";
+        dialog.querySelector("[data-dialog-dismiss]").disabled = false;
+        dialog.setAttribute("aria-busy", "false");
+        dialog.querySelector("[data-error-title]").textContent = ["Arrival_Date", "Departure_Date"].includes(cause.field) ? "Complete the booking dates" : "Review the booking details";
+        showFieldError(cause.field, message);
+        fail(message);
+        form.elements[cause.field].focus();
+      } else if (busy) {
         showResult("error", message);
         if (cause.stage === "validate_ezus_contact" || /not marked as synchronized with Ezus/i.test(message)) {
           recovery.hidden = false;
@@ -313,10 +336,7 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
           syncButton.focus();
         }
       }
-      else if (cause.field && fieldErrors[cause.field]) {
-        showFieldError(cause.field, message);
-        form.elements[cause.field].focus();
-      } else fail(message);
+      else fail(message);
     }
     finally {
       busy = false;
@@ -338,7 +358,15 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
     refreshDateRange();
     form.elements.referencePrefix.value = ["MFSP", "MFOF", "MFAD"].find(prefix => String(booking.MFSP_Reference || "").startsWith(prefix)) || "MFSP";
     fieldset.disabled = submit.disabled = false;
-    form.elements.Deal_Name.focus();
+    let firstField = "Deal_Name";
+    try { validateBookingDates(booking, 40); }
+    catch (cause) {
+      dialog.querySelector("[data-error-title]").textContent = "Complete the booking dates";
+      showFieldError(cause.field, cause.message);
+      fail(cause.message);
+      firstField = cause.field;
+    }
+    form.elements[firstField].focus();
   }).catch(cause => { if (dialog.isConnected) showResult("error", cause.message || "Could not load booking details."); })
     .finally(() => { dialog.querySelector("[data-loading]").hidden = true; });
 }

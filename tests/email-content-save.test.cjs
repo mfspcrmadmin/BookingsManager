@@ -26,6 +26,7 @@ function setup({ response = { success: true }, persisted = "<p>New</p>", readErr
     getSelectedCommunicationRecord: () => state.mailContentByKey["drafts::draft-1"],
     getCommunicationEditorFields: () => ({ email_to: "supplier@example.com", email_from: "agent@example.com", email_cc: "cc@example.com", email_subject: "Subject" }),
     crmExecuteFunction: async () => response,
+    saveCommunicationDraftChanges: async () => response,
     extractFunctionPayload: value => value,
     getApiErrorDetails: value => ({ code: value?.code || "", message: value?.message || "" }),
     buildFunctionPayloadError: value => new Error(value.message || value.code),
@@ -77,6 +78,25 @@ test("verified save uses the server record and closes the editor", async () => {
   assert.equal(state.mailContentByKey["drafts::draft-1"].modified_time, "server timestamp");
   assert.equal(state.emailDrafts[0].content, "<p>New</p>");
   assert.equal(elements.mailContentEditModal.hidden, true);
+});
+
+test("saving keeps the communication list identity distinct from its native draft ID", async () => {
+  const { context, state } = setup();
+  state.selectedDraftRecordId = "comm-1";
+  state.emailDrafts[0].id = "comm-1";
+  state.mailContentByKey["drafts::comm-1"] = { ...state.emailDrafts[0] };
+  context.getSelectedCommunicationRecord = () => state.mailContentByKey["drafts::comm-1"];
+  context.loadBookingMailRecordsFromFunction = async (booking, mode, options) => {
+    assert.equal(booking, "booking-1");
+    assert.equal(options.loadMode, "detail");
+    assert.equal(options.communicationId, "comm-1");
+    return [{ ...state.emailDrafts[0], content: "<p>New</p>" }];
+  };
+  await context.saveCommunicationContentEditor();
+  assert.equal(state.selectedDraftRecordId, "comm-1");
+  assert.equal(state.emailDrafts[0].id, "comm-1");
+  assert.equal(state.mailContentByKey["drafts::comm-1"].draft_id, "draft-1");
+  assert.equal(state.mailContentByKey["drafts::comm-1"].content, "<p>New</p>");
 });
 
 test("all native draft result envelopes expose item errors", () => {

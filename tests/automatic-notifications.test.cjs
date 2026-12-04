@@ -21,6 +21,16 @@ test('foreign rows, failed pages, duplicate pages and limits do not return parti
  await assert.rejects(c.loadBookingCommunications('123',async()=>Array.from({length:200},()=>row(1))),/Repeated/);
  await assert.rejects(c.loadBookingCommunications('123',async(_,__,page)=>Array.from({length:200},(_,i)=>row(page*200+i))),/limit/);
 });
+test('unindexed drafts are read directly and still require user access, booking and execution mode',async()=>{
+ const c=setup(), calls=[];
+ const mails=[{communication_id:'10'},{communication_id:'20'},{communication_id:'10'}];
+ const result=await c.verifyMailCommunications(mails,[],'123',async(module,id)=>{calls.push([module,id]);return row(id,id==='20'?'Automatic':null);});
+ assert.equal(result.length,2); assert.deepEqual(calls,[['Communications','10'],['Communications','20']]);
+ await assert.rejects(c.verifyMailCommunications(mails,[],'123',async()=>row('10',null,{Booking:{id:'456'}})),/access/);
+ await assert.rejects(c.verifyMailCommunications(mails,[],'123',async()=>{throw Error('denied');}),/denied/);
+ await assert.rejects(c.verifyMailCommunications(mails,[],'123',async()=>({id:'10',Booking:{id:'123'}})),/access/);
+ await assert.rejects(c.verifyMailCommunications(mails,[],'123',async()=>row('99',null)),/access/);
+});
 test('automatic list sorts by send date then creation date without changing send status',()=>{
  const c=setup(); const rows=c.automaticRows([row('a','Automatic',{Created_Time:'2026-11-01',Sent_At:'2026-11-11',Communication_Status:'Sent',Render_Status:'Failed'}),row('b','Automatic',{Created_Time:'2026-11-10'}),row('c','Manual')]);
  assert.deepEqual(Array.from(rows,r=>r.id),['a','b']); assert.equal(rows[0].Communication_Status,'Sent');

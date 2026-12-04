@@ -110,7 +110,7 @@ function controllerSetup() {
   Object.assign(f.context, {
     state, window: { sessionStorage: f.options.storage }, elements: { bulkStatusEzus: { value: 'Confirmed' } }, MODULES: { bookingServices: 'Booking_Services' },
     crmGetRecord: (_, id) => f.options.read(id), crmUpdateRecord: (_, payload) => f.options.update(payload.id, payload.Status_EZUS),
-    showLoading() {}, clearLoading() {}, renderServicesWorkspace() {}, syncBulkStatusActionState() {}, closeBulkActionMenus() {},
+    Set, showServiceStatusProgress() {}, showLoading() { throw new Error('Bulk update must not block the screen'); }, clearLoading() {}, renderServicesWorkspace() {}, syncBulkStatusActionState() {}, closeBulkActionMenus() {},
     setNotice: (_, message) => notices.push(message), setError: (_, message) => errors.push(message)
   });
   const controller = fs.readFileSync(require.resolve('../app/js/services-controller.js'), 'utf8').replace(/\r\n/g, '\n');
@@ -132,6 +132,7 @@ test('controller retains only pending selections and reports partial results', a
 
 test('controller blocks duplicate clicks and late results cannot replace a new booking selection', async () => {
   const f = controllerSetup(); let release;
+  f.state.services = []; // Exercise the remote fallback for an unloaded service.
   const read = f.options.read;
   f.options.read = id => new Promise(resolve => { release = () => resolve(f.records.get(id)); });
   const pending = f.context.onApplyBulkStatus();
@@ -143,4 +144,54 @@ test('controller blocks duplicate clicks and late results cannot replace a new b
   assert.deepEqual(Object.keys(f.state.selectedServiceIds), ['other']);
   assert.deepEqual(f.writes, []);
   assert.equal(f.state.bulkStatusSaving, false);
+});
+
+test('controller refreshes confirmed services before the remaining saves finish', async () => {
+  const f = controllerSetup();
+  let release;
+  const update = f.options.update;
+  f.options.update = async (id, target) => {
+    if (id === 'b') await new Promise(resolve => { release = resolve; });
+    return update(id, target);
+  };
+  const pending = f.context.onApplyBulkStatus();
+  while (!release) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.state.services[0].Status_EZUS, 'Confirmed');
+  assert.equal(f.state.services[1].Status_EZUS, 'Old');
+  assert.equal(f.state.selectedServiceIds.a, undefined);
+  assert.equal(f.state.bulkStatusSaving, true);
+  assert.equal(f.state.bulkStatusActiveServiceId, 'b');
+  release();
+  await pending;
+  assert.equal(f.state.bulkStatusSaving, false);
+  assert.equal(f.state.bulkStatusActiveServiceId, '');
+});
+
+test('bulk controller saves loaded statuses directly without any preliminary CRM reads', async () => {
+  const f = controllerSetup();
+  f.options.read = async () => { throw new Error('Unexpected CRM read'); };
+  const update = f.options.update;
+  let directWrites = 0;
+  f.context.crmUpdateRecord = async (_, payload, options) => {
+    assert.equal(options.simpleServiceStatus, true);
+    directWrites++;
+    return update(payload.id, payload.Status_EZUS);
+  };
+  await f.context.onApplyBulkStatus();
+  assert.equal(directWrites, 3);
+  assert.equal(f.errors.length, 0);
+});
+
+test('selection cell replaces only the active row checkbox with an accessible spinner', () => {
+  const render = fs.readFileSync(require.resolve('../app/js/render.js'), 'utf8').replace(/\r\n/g, '\n');
+  const start = render.indexOf('function renderServiceSelectionCell(');
+  const context = vm.createContext({ escapeHtml: value => String(value) });
+  vm.runInContext(render.slice(start, render.indexOf('\n}', start) + 2), context);
+  const state = { bulkStatusSaving: true, bulkStatusActiveServiceId: 'a', selectedServiceIds: { a: true, b: true } };
+  const active = context.renderServiceSelectionCell({ id: 'a' }, state);
+  assert.match(active, /role="status" aria-label="Updating service status"/);
+  assert.doesNotMatch(active, /data-service-checkbox/);
+  assert.match(context.renderServiceSelectionCell({ id: 'b' }, state), /data-service-checkbox="b" checked disabled/);
+  state.bulkStatusSaving = false;
+  assert.match(context.renderServiceSelectionCell({ id: 'a' }, state), /data-service-checkbox="a" checked aria-label/);
 });

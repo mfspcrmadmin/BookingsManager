@@ -2,13 +2,28 @@
 // value is treated as proof that this session owns a record.
 export function createRecordEditLocks({ execute, token, holder = () => "Widget user",
   schedule = (callback, delay) => globalThis.setTimeout?.(callback, delay),
-  unschedule = timer => globalThis.clearTimeout?.(timer), onLost = () => {}, onBlocked = () => {} }) {
+  unschedule = timer => globalThis.clearTimeout?.(timer), onLost = () => {}, onBlocked = () => {},
+  requestTimeoutMs = 15000, recoverAcquire = false }) {
   const leases = new Map(), writes = new Set(), pendingReleases = new Set();
+  const pendingWrites = new Map();
+  const recoveries = new Map();
   const probes = new Map();
-  const key = (module, id) => module + ":" + String(id);
+  const key = (module, id) => {
+    if (!module || id == null || !String(id).trim() || ['undefined', 'null', '[object Object]'].includes(String(id))) {
+      throw new Error('The record identity is missing. Reload this record before saving.');
+    }
+    return module + ":" + String(id);
+  };
   const call = async (action, lease) => {
     try {
-    const response = await execute({ action: action === "acquire" ? "acquire_active" : action, moduleApiName: lease.module, recordId: lease.id, leaseToken: lease.token, holderLabel: holder(), leaseId: lease.leaseId || "" });
+    let timeout;
+    const request = Promise.resolve(execute({ action: action === "acquire" ? "acquire_active" : action, moduleApiName: lease.module, recordId: lease.id, leaseToken: lease.token, holderLabel: holder(), leaseId: lease.leaseId || "" }));
+    let response;
+    try {
+      response = await (globalThis.setTimeout ? Promise.race([request, new Promise((_, reject) => {
+        timeout = globalThis.setTimeout(() => reject(new Error("The editing lock did not respond in time. No new save was started. Check the record before trying again.")), requestTimeoutMs);
+      })]) : request);
+    } finally { globalThis.clearTimeout?.(timeout); }
     let result = response;
     for (let depth = 0; depth < 8; depth++) {
       if (typeof result === "string") { result = JSON.parse(result); continue; }
@@ -19,7 +34,7 @@ export function createRecordEditLocks({ execute, token, holder = () => "Widget u
       result = nested;
     }
     if (!result || result.success !== true || (action !== "release" && !result.lease_id)) {
-      const error = new Error(result?.message || "The record editing lock could not be confirmed. Keep your changes and reopen the editor.");
+      const error = new Error(result?.message || "The editing lock could not be confirmed. Your entered changes are kept. Try saving again to reconnect.");
       error.locked = result?.locked === true;
       error.holder = typeof result?.holder === "string" ? result.holder : "";
       throw error;
@@ -62,9 +77,16 @@ export function createRecordEditLocks({ execute, token, holder = () => "Widget u
     return probe.checking;
   };
   const recoveryTarget = lease => ({ module: lease.module, id: lease.id,
-    checkAvailability: () => inspectAvailability(lease.module, lease.id) });
+    checkAvailability: () => inspectAvailability(lease.module, lease.id),
+    resumeEditing: async () => {
+      if (writes.has(key(lease.module, lease.id)) || pendingWrites.has(key(lease.module, lease.id))) throw new Error('A save is still pending. Check its result before reconnecting.');
+      await recoverLease(lease.module, lease.id);
+      // Recovery is a technical check, not a new indefinitely open editor.
+      await api.release(lease.module, lease.id);
+      return { available: true, resumed: true };
+    } });
   const stopHeartbeat = lease => { unschedule(lease.timer); lease.timer = undefined; };
-  const lostError = () => new Error("This editor lost its editing lock. Your changes are still here. Copy any unsaved text, then close and reopen the editor to review the current record before saving.");
+  const lostError = () => new Error("This editor lost its editing lock. Your entered changes are kept. Try saving again to reconnect and check the latest CRM values.");
   const reportLost = (lease, error) => {
     const notice = lostError();
     notice.cause = error;
@@ -101,14 +123,58 @@ export function createRecordEditLocks({ execute, token, holder = () => "Widget u
     if (!lease.ready || lease.cancelled || lease.lost) return;
     lease.timer = schedule(async () => {
       if (!lease.ready || lease.cancelled || lease.lost) return;
-      try { await renew(lease); startHeartbeat(lease); } catch (_) { /* Saving remains blocked until reopen. */ }
+      try { await renew(lease); startHeartbeat(lease); } catch (_) { /* A guarded save can reconnect and revalidate its draft. */ }
     }, 25000);
     lease.timer?.unref?.();
   };
-  return {
+  // Recover only the technical reservation. The caller still validates the
+  // current CRM data before writing; acquiring a lease never validates a draft.
+  const recoverLease = (module, id) => {
+    const resource = key(module, id);
+    if (recoveries.has(resource)) return recoveries.get(resource);
+    if (pendingWrites.has(resource)) return Promise.reject(new Error('A previous save is unconfirmed. Check its result before reconnecting.'));
+    const lease = leases.get(resource) || { module, id: String(id), token: token(), ready: false };
+    if (lease.cancelled) return Promise.reject(new Error('This editor was closed. Open the record to continue editing.'));
+    leases.set(resource, lease);
+    stopHeartbeat(lease);
+    const request = (async () => {
+      if (lease.renewing) await lease.renewing.catch(() => {});
+      let result;
+      try { result = await call('acquire', lease); }
+      catch (error) {
+        if (error.locked) {
+          try { onBlocked(error, { ...recoveryTarget(lease), canResume: true }); } catch (_) { /* Feedback cannot grant ownership. */ }
+          throw error;
+        }
+        // Retire only our own old reservation when it is too old to renew.
+        if (!lease.leaseId || !/expired|about to expire|version|does not match|active editing lock/i.test(error.message)) throw error;
+        await call('release', lease).catch(() => {});
+        if (lease.cancelled || leases.get(resource) !== lease) throw new Error('This editor was closed.');
+        result = await call('acquire', lease);
+      }
+      if (lease.cancelled || leases.get(resource) !== lease) {
+        await call('release', { ...lease, leaseId: String(result.lease_id) }).catch(() => {});
+        throw new Error('This editor was closed.');
+      }
+      lease.leaseId = String(result.lease_id);
+      result = await call('renew', lease);
+      if (lease.cancelled || leases.get(resource) !== lease) throw new Error('This editor was closed.');
+      lease.leaseId = String(result.lease_id); lease.ready = true; lease.lost = false;
+      startHeartbeat(lease);
+      return lease;
+    })();
+    recoveries.set(resource, request);
+    void request.finally(() => { if (recoveries.get(resource) === request) recoveries.delete(resource); }).catch(() => {});
+    return request;
+  };
+  const api = {
     async begin(module, id) {
       const resource = key(module, id);
       let previous = leases.get(resource);
+      if (pendingWrites.has(resource)) {
+        const error = new Error('A previous save is unconfirmed. Check its result before acquiring another reservation.');
+        error.code = 'CRM_WRITE_UNCONFIRMED'; error.resultUncertain = true; throw error;
+      }
       // A closing editor still owns its nonce until release is acknowledged.
       if (previous?.releasing) {
         await previous.releasing.catch(() => {});
@@ -130,7 +196,12 @@ export function createRecordEditLocks({ execute, token, holder = () => "Widget u
       leases.set(resource, lease);
       lease.acquiring = (async () => {
         try {
-          const result = await call("acquire", lease);
+          let result;
+          try { result = await call('acquire', lease); }
+          catch (error) {
+            if (!recoverAcquire || error.locked || lease.cancelled) throw error;
+            result = await call('acquire', lease); // Same nonce; technical recovery only.
+          }
           lease.leaseId = String(result.lease_id);
           lease.pending = false;
           lease.ready = true;
@@ -151,17 +222,31 @@ export function createRecordEditLocks({ execute, token, holder = () => "Widget u
       })();
       return lease.acquiring;
     },
-    async check(module, id) {
-      const lease = leases.get(key(module, id));
-      if (lease?.lost) throw reportLost(lease);
+    async check(module, id, options = {}) {
+      let lease = leases.get(key(module, id));
+      if (lease?.lost && !options.recover) throw reportLost(lease);
+      if (lease?.lost || lease && !lease.ready && !lease.cancelled) {
+        if (!options.recover) throw reportLost(lease);
+        lease = await recoverLease(module, id);
+        return;
+      }
       if (!lease?.ready || lease.cancelled || lease.releasing) throw new Error("Wait for the record editing lock before saving, or reopen the editor.");
-      await renew(lease);
+      try { await renew(lease); }
+      catch (error) {
+        if (!options.recover || lease.cancelled || leases.get(key(module, id)) !== lease) throw error;
+        await recoverLease(module, id);
+        return;
+      }
       if (lease.lost || lease.cancelled || lease.releasing || leases.get(key(module, id)) !== lease) throw lostError();
       startHeartbeat(lease);
     },
     async release(module, id) {
       const resource = key(module, id), lease = leases.get(resource);
-      if (writes.has(resource)) { pendingReleases.add(resource); throw new Error("Wait for this record's save to finish before closing its editor."); }
+      if (writes.has(resource) || pendingWrites.has(resource)) {
+        pendingReleases.add(resource);
+        if (pendingWrites.has(resource) && lease) stopHeartbeat(lease);
+        throw new Error("Wait for this record's save to finish before closing its editor.");
+      }
       if (!lease) return;
       lease.cancelled = true;
       stopHeartbeat(lease);
@@ -196,27 +281,53 @@ export function createRecordEditLocks({ execute, token, holder = () => "Widget u
     async releaseAll() {
       await Promise.allSettled([...leases.values()].map(lease => this.release(lease.module, lease.id)));
     },
-    async write(module, id, save) {
+    async resolvePendingWrite(module, id, expectedOwner) {
+      const resource = key(module, id), pending = pendingWrites.get(resource);
+      if (!pending) return;
+      if (expectedOwner && pending.owner !== expectedOwner) return;
+      pendingWrites.delete(resource);
+      const shouldRelease = pending.temporary || pendingReleases.has(resource);
+      pendingReleases.delete(resource);
+      if (shouldRelease) await this.release(module, id);
+    },
+    async write(module, id, save, options = {}) {
       const resource = key(module, id);
+      if (pendingWrites.has(resource)) {
+        const error = new Error('A previous save is unconfirmed. Check its result in CRM before saving again.');
+        error.resultUncertain = true; error.code = 'CRM_WRITE_UNCONFIRMED'; throw error;
+      }
       if (writes.has(resource)) throw new Error("This record is already being saved. Wait for the current result.");
-      if (leases.get(resource)?.lost) throw reportLost(leases.get(resource));
+      if (leases.get(resource)?.lost && !options.recover) throw reportLost(leases.get(resource));
       writes.add(resource);
       const temporary = !leases.get(resource)?.ready;
       try {
         if (temporary) await this.begin(module, id);
-        await this.check(module, id);
+        await this.check(module, id, options);
         return await save();
+      } catch (error) {
+        if (error.resultUncertain === true) {
+          const pending = { temporary, owner: options.owner };
+          pendingWrites.set(resource, pending);
+          const settled = async () => {
+            if (pendingWrites.get(resource) === pending) await this.resolvePendingWrite(module, id);
+          };
+          if (error.pendingRequest) void Promise.resolve(error.pendingRequest).then(settled, settled).catch(() => {});
+        }
+        throw error;
       } finally {
         writes.delete(resource);
         const shouldRelease = temporary || pendingReleases.has(resource);
         pendingReleases.delete(resource);
-        if (shouldRelease && leases.get(resource)?.ready) { try { await this.release(module, id); } catch (_) { /* Server expiry recovers an unconfirmed release. */ } }
+        if (pendingWrites.has(resource)) { if (shouldRelease) pendingReleases.add(resource); }
+        else if (shouldRelease && leases.get(resource)?.ready) { try { await this.release(module, id); } catch (_) { /* Server expiry recovers an unconfirmed release. */ } }
       }
     }
   };
+  return api;
 }
 
 export const recordEditLocks = createRecordEditLocks({
+  recoverAcquire: true,
   execute: args => window.ZOHO.CRM.FUNCTIONS.execute("widget_recordlease", { arguments: JSON.stringify(args) }),
   onLost: (error, target) => {
     globalThis.dispatchEvent?.(new CustomEvent("record-edit-lock-lost", { detail: { message: error.message, ...target } }));

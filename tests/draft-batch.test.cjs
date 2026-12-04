@@ -40,6 +40,58 @@ function setup() {
   return { context, state, messages, calls };
 }
 
+test("a damaged last draft prevents the entire selection from sending", async () => {
+  const f = setup();
+  Object.assign(f.state.emailDrafts[2], { service_links_valid: false, send_blocked: true, subject: 'Broken draft' });
+  await f.context.onSendSelectedDraftsClick();
+  assert.equal(f.calls.length, 0);
+  assert.match(f.messages.at(-1), /No emails were sent.*Broken draft/);
+  assert.equal(Object.keys(f.state.selectedDraftIds).length, 3);
+});
+
+test("all unread drafts are checked before sending, so a late discovered orphan causes no partial send", async () => {
+  const f = setup(), checked = [];
+  f.state.emailDrafts.forEach(row => { row.content_loaded = false; });
+  f.context.loadBookingMailRecordsFromFunction = async (_, __, options) => {
+    checked.push(options.communicationId);
+    const row = f.state.emailDrafts.find(row => row.communication_id === options.communicationId);
+    return [{ ...row, draft_id: 'native-' + row.id, service_links_valid: row.id !== 'd3', send_blocked: row.id === 'd3', content_loaded: true }];
+  };
+  await f.context.onSendSelectedDraftsClick();
+  assert.equal(checked.length, 3);
+  assert.equal(f.calls.length, 0);
+  assert.match(f.messages.at(-1), /No emails were sent/);
+  assert.equal(f.state.emailDrafts[2].send_blocked, true);
+  assert.equal(Object.keys(f.state.selectedDraftIds).length, 3);
+});
+
+test("unread batch access failure and workspace changes stop before any send", async () => {
+  for (const changed of [false, true]) {
+    const f = setup();
+    f.state.emailDrafts.forEach(row => { row.content_loaded = false; });
+    f.context.loadBookingMailRecordsFromFunction = async () => {
+      if (!changed) throw new Error('Access denied');
+      f.state.bookingWorkspaceRequestId = 2;
+      return [{ ...f.state.emailDrafts[0], draft_id: 'native', service_links_valid: true }];
+    };
+    await f.context.onSendSelectedDraftsClick();
+    assert.equal(f.calls.length, 0);
+    assert.match(f.messages.at(-1), /No emails were sent/);
+  }
+});
+
+test("orphaned drafts remain selectable for confirmed deletion without deleting Booking Services", async () => {
+  const f = setup(), deleted = [];
+  f.state.emailDrafts.forEach(row => Object.assign(row, { service_links_valid: false, send_blocked: true }));
+  f.context.crmExecuteFunction = async (name, args) => { deleted.push([name, args.communicationId]); return { success: true }; };
+  f.context.onDeleteSelectedDraftsClick();
+  assert.equal(deleted.length, 0);
+  assert.equal(f.state.draftDeleteConfirmOpen, true);
+  await f.context.onConfirmDraftDelete();
+  assert.deepEqual(deleted, ['d1', 'd2', 'd3'].map(id => ['comm_deletecommunication', 'c-' + id]));
+  assert.equal(f.state.emailDrafts.length, 0);
+});
+
 test("bulk drafts send strictly one at a time and clear confirmed selections", async () => {
   const f = setup();
   const calls = [];

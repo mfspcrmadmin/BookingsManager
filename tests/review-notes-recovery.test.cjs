@@ -92,17 +92,18 @@ test('repair rejects missing user, oversized fields, conflict and unreadable res
   }
 });
 
-test('an expired editor lease prevents repair and note saving before business writes', async () => {
-  let calls = 0;
-  const { c, nodes } = dialogHarness(async () => { calls++; throw new Error('Must not write'); });
+test('saving notes does not depend on an abandoned editor reservation', async () => {
+  const { c, nodes } = dialogHarness(async () => assert.fail('No repair expected'));
   c.crmGetRecord = async () => ({ Review_Notes: prefix });
+  let saves = 0;
+  c.window = { ReviewNotesSave: { save: async args => { saves++; return { notesJson: args.notes }; } } };
   const state = { currentUserId: '42', currentUserName: 'Anna', selectedBooking: { id: '123', Review_Notes: prefix } };
   await c.openBookingCommunicationEditor(state, 'Review_Notes', () => {});
-  c.recordEditLocks = { ...require('./helpers/record-edit-locks.cjs'), check: async () => { throw new Error('Editing lock expired'); } };
+  c.recordEditLocks = { check: () => assert.fail('No editor reservation should be consulted') };
   nodes.find(node => node.tag === 'form').onsubmit({ preventDefault() {} });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(calls, 0);
-  assert.equal(state.selectedBooking.Review_Notes, prefix);
+  assert.equal(saves, 1);
+  assert.equal(JSON.parse(state.selectedBooking.Review_Notes).notes.length, 2);
 });
 
 function dialogHarness(execute) {
@@ -199,7 +200,7 @@ test('real appended text is still recovered and malformed JSON is never silently
   assert.equal(c.normalizeReviewNotes(broken), broken);
   assert.throws(() => c.parseNotesField(broken, 'Review_Notes'));
 });
-test('initial notes loading uses a single confirmed acquire and the notes-only read', async () => {
+test('initial notes loading reserves nothing and uses the notes-only read', async () => {
   const { c } = dialogHarness(async () => assert.fail('No repair'));
   let acquired = 0, checked = 0;
   c.recordEditLocks = { begin: async () => { acquired++; }, check: async () => { checked++; }, release: async () => {} };
@@ -208,7 +209,7 @@ test('initial notes loading uses a single confirmed acquire and the notes-only r
     return { Review_Notes: prefix };
   };
   await c.openBookingCommunicationEditor({ selectedBooking: { id: '123' }, currentUserId: '42' }, 'Review_Notes', () => {});
-  assert.equal(acquired, 1); assert.equal(checked, 0);
+  assert.equal(acquired, 0); assert.equal(checked, 0);
 });
 test('the notes panel waits for its closing animation and reduced-motion closes immediately', async () => {
   for (const reduced of [false, true]) {
@@ -225,16 +226,16 @@ test('the notes panel waits for its closing animation and reduced-motion closes 
     assert.equal(closed, 1);
   }
 });
-test('closing during notes loading cancels the late editor and releases its lease', async () => {
+test('closing during notes loading discards its late result without releasing any operation', async () => {
   const { c, nodes } = dialogHarness(async () => assert.fail('No repair'));
   let finish, releases = 0;
-  c.recordEditLocks = { begin: () => new Promise(resolve => { finish = resolve; }), release: async () => { releases++; } };
-  c.crmGetRecord = async () => assert.fail('A closing panel must not load notes');
+  c.recordEditLocks = { begin: () => assert.fail('Reading must not acquire'), release: async () => { releases++; } };
+  c.crmGetRecord = () => new Promise(resolve => { finish = () => resolve({ Review_Notes: prefix }); });
   const opening = c.openBookingCommunicationEditor({ selectedBooking: { id: '123' }, currentUserId: '42' }, 'Review_Notes', () => {});
   const dialog = nodes.find(node => node.tag === 'dialog');
   dialog.close = () => { dialog.isConnected = false; };
   const close = dialog.querySelector('[data-close]');
   assert.equal(close.disabled, false);
   close.onclick(); finish(); await opening;
-  assert.equal(releases, 1);
+  assert.equal(releases, 0);
 });

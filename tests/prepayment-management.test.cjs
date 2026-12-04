@@ -57,6 +57,174 @@ function harness() {
   return { context, records, writes, deletes, get, put, api, state };
 }
 
+test('confirmed deletion cleans owned empty service links without touching any service', async () => {
+  const h = harness(), phases = [];
+  h.get(MODULES.bookingServices, '60').Prepayment_Request = null;
+  h.get(MODULES.prepaymentRequestServices, '50').Booking_Service = null;
+  h.put(MODULES.prepaymentRequestServices, { id: '51', Prepayment_Request: { id: '20' }, Booking_Service: null });
+  const plan = await h.context.deletePrepayment('30', '10', { onProgress: phase => phases.push(phase) });
+  assert.equal(plan.cleaned, true);
+  assert.deepEqual(phases, ['checking', 'deleting', 'cleanup']);
+  assert.deepEqual(h.deletes, [[MODULES.prepayments, '10'], [MODULES.prepaymentRequestServices, '50'], [MODULES.prepaymentRequestServices, '51'], [MODULES.prepaymentRequests, '20']]);
+  assert.equal(h.writes.length, 0);
+  assert.ok(h.get(MODULES.bookingServices, '60'));
+});
+
+test('empty links never bypass invoice or payment protections', async () => {
+  for (const field of ['Vendor_Payment', 'Vendor_Invoice']) {
+    const h = harness();
+    h.get(MODULES.prepaymentRequestServices, '50').Booking_Service = null;
+    h.get(MODULES.prepayments, '10')[field] = { id: '90' };
+    await assert.rejects(h.context.deletePrepayment('30', '10'), /linked/);
+    assert.equal(h.deletes.length + h.writes.length, 0);
+  }
+});
+
+test('deleting one instalment preserves shared empty links and the remaining prepayment', async () => {
+  const h = harness();
+  h.get(MODULES.prepaymentRequestServices, '50').Booking_Service = null;
+  h.put(MODULES.prepayments, { id: '11', Prepayment_Request: { id: '20' }, Amount: 50 });
+  await h.context.deletePrepayment('30', '10');
+  assert.deepEqual(h.deletes, [[MODULES.prepayments, '10']]);
+  assert.ok(h.get(MODULES.prepaymentRequestServices, '50'));
+  assert.ok(h.get(MODULES.prepaymentRequests, '20'));
+  assert.ok(h.get(MODULES.prepayments, '11'));
+});
+
+test('a formerly empty link rebound during final checks stops before deleting the payment', async () => {
+  for (const changed of ['service', 'request']) {
+    const h = harness(), fields = h.context.crmGetFields;
+    h.get(MODULES.prepaymentRequestServices, '50').Booking_Service = null;
+    let checks = 0;
+    h.context.crmGetFields = async module => {
+      if (module === MODULES.prepayments && ++checks === 2) {
+        const row = h.get(MODULES.prepaymentRequestServices, '50');
+        if (changed === 'service') row.Booking_Service = { id: '60' };
+        else row.Prepayment_Request = { id: '99' };
+      }
+      return fields(module);
+    };
+    await assert.rejects(h.context.deletePrepayment('30', '10'), /changed|verify/);
+    assert.equal(h.deletes.length + h.writes.length, 0);
+  }
+});
+
+test('a missing lookup field is not treated as an empty relationship', async () => {
+  const h = harness();
+  delete h.get(MODULES.prepaymentRequestServices, '50').Booking_Service;
+  await assert.rejects(h.context.deletePrepayment('30', '10'), /field is unavailable/);
+  assert.equal(h.deletes.length + h.writes.length, 0);
+});
+
+test('a relationship read returning the wrong record ID never authorizes deletion', async () => {
+  const h = harness(), get = h.context.crmGetRecord;
+  h.context.crmGetRecord = async (module, id) => module === MODULES.prepaymentRequestServices ? { id: '99', Prepayment_Request: { id: '20' }, Booking_Service: null } : get(module, id);
+  await assert.rejects(h.context.deletePrepayment('30', '10'), /verify a relationship/);
+  assert.equal(h.deletes.length + h.writes.length, 0);
+});
+
+test('cleanup preserves a relationship reassigned after the prepayment deletion', async () => {
+  const h = harness(), remove = h.api.deleteRecord, plan = {};
+  h.get(MODULES.prepaymentRequestServices, '50').Booking_Service = null;
+  h.api.deleteRecord = async args => {
+    const result = await remove(args);
+    if (args.Entity === MODULES.prepayments) h.get(MODULES.prepaymentRequestServices, '50').Prepayment_Request = { id: '99' };
+    return result;
+  };
+  await assert.rejects(h.context.deletePrepayment('30', '10', plan), /verify/);
+  assert.equal(plan.deleted, true);
+  assert.ok(h.get(MODULES.prepaymentRequestServices, '50'));
+  assert.ok(h.get(MODULES.prepaymentRequests, '20'));
+  assert.ok(h.deletes.every(([module]) => module === MODULES.prepayments));
+});
+
+test('failed empty-link cleanup is retried without deleting the payment twice', async () => {
+  const h = harness(), remove = h.api.deleteRecord, plan = {};
+  h.get(MODULES.prepaymentRequestServices, '50').Booking_Service = null;
+  let blocked = true;
+  h.api.deleteRecord = async args => args.Entity === MODULES.prepaymentRequestServices && blocked ? { data: [{ code: 'ERROR', message: 'Cannot delete empty link' }] } : remove(args);
+  await assert.rejects(h.context.deletePrepayment('30', '10', plan), /Cannot delete empty link/);
+  assert.equal(plan.deleted, true);
+  assert.ok(h.get(MODULES.prepaymentRequests, '20'));
+  blocked = false;
+  await h.context.deletePrepayment('30', '10', plan);
+  assert.equal(plan.cleaned, true);
+  assert.equal(h.deletes.filter(([module]) => module === MODULES.prepayments).length, 1);
+});
+
+test('a new unconfirmed relationship prevents deletion of its request', async () => {
+  const h = harness(), remove = h.api.deleteRecord;
+  h.api.deleteRecord = async args => {
+    const result = await remove(args);
+    if (args.Entity === MODULES.prepaymentRequestServices) h.put(MODULES.prepaymentRequestServices, { id: '51', Prepayment_Request: { id: '20' }, Booking_Service: null });
+    return result;
+  };
+  await assert.rejects(h.context.deletePrepayment('30', '10'), /New service relationships appeared/);
+  assert.ok(h.get(MODULES.prepaymentRequestServices, '51'));
+  assert.ok(h.get(MODULES.prepaymentRequests, '20'));
+});
+
+test('stale indexes for exact confirmed deletions do not cause duplicate deletes or block cleanup', async () => {
+  const h = harness(), query = h.api.coql;
+  h.api.coql = async args => {
+    const result = await query(args);
+    if (args.select_query.includes('from Prepayments ') && !h.get(MODULES.prepayments, '10')) result.data.push({ id: '10' });
+    if (args.select_query.includes('from Prepayment_Request_Services ') && !h.get(MODULES.prepaymentRequestServices, '50')) result.data.push({ id: '50' });
+    return result;
+  };
+  const plan = await h.context.deletePrepayment('30', '10');
+  assert.equal(plan.cleaned, true);
+  assert.equal(h.deletes.length, 3);
+});
+
+test('deletion progress distinguishes checks, destructive mutation and final cleanup', async () => {
+  const h = harness(), phases = [];
+  await h.context.deletePrepayment('30', '10', { onProgress: phase => phases.push(phase) });
+  assert.deepEqual(phases, ['checking', 'deleting', 'cleanup']);
+  assert.equal(h.deletes.length, 3);
+});
+
+test('display callback failures cannot interrupt confirmed deletion or its cleanup', async () => {
+  const h = harness();
+  await h.context.deletePrepayment('30', '10', { onProgress() { throw new Error('Display failed'); } });
+  assert.equal(h.deletes.length, 3);
+});
+
+test('relationship checks show a busy spinner, prevent duplicate confirmation and leave failures retryable', async () => {
+  const h = harness(), nodes = {}, attributes = {};
+  const form = { reportValidity: () => true, querySelector: selector => nodes[selector] ||= {} };
+  const dialog = { setAttribute(key, value) { attributes[key] = value; }, querySelector: selector => selector === 'form' ? form : nodes[selector] ||= {}, addEventListener() {}, showModal() {} };
+  h.context.document = { createElement: () => dialog, body: { appendChild() {} } };
+  delete h.get(MODULES.prepaymentRequestServices, '50').Booking_Service;
+  await h.context.openPrepaymentManagement({}, h.state, '10', true);
+  const fields = h.context.crmGetFields;
+  let release, calls = 0;
+  h.context.crmGetFields = async module => {
+    if (module === MODULES.prepayments) { calls++; await new Promise(resolve => { release = resolve; }); }
+    return fields(module);
+  };
+  const pending = form.onsubmit({ preventDefault() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attributes['aria-busy'], 'true');
+  assert.equal(nodes['[data-feedback]'].dataset.kind, 'loading');
+  assert.match(nodes['[data-feedback]'].innerHTML, /prepayment-operation-spinner/);
+  assert.match(nodes['[data-feedback]'].innerHTML, /Checking relationships/);
+  assert.equal(nodes['[type="submit"]'].disabled, true);
+  assert.equal(nodes['[type="submit"]'].ariaBusy, 'true');
+  assert.equal(nodes['[data-dismiss]'].disabled, true);
+  await form.onsubmit({ preventDefault() {} });
+  assert.equal(calls, 1);
+  assert.equal(h.deletes.length, 0);
+  release(); await pending;
+  assert.equal(nodes['[data-feedback]'].dataset.kind, 'error');
+  assert.match(nodes['[data-feedback]'].textContent, /field is unavailable/);
+  assert.equal(attributes['aria-busy'], 'false');
+  assert.equal(nodes['[type="submit"]'].disabled, false);
+  assert.equal(nodes['[type="submit"]'].ariaBusy, 'false');
+  assert.equal(nodes['[data-dismiss]'].disabled, false);
+  assert.equal(h.deletes.length + h.writes.length, 0);
+});
+
 test('deletion refuses invoice allocations, legacy invoices and payment lookups before any mutation', async () => {
   for (const kind of ['allocation', 'invoice', 'payment', 'custom-payment']) {
     const h = harness();
@@ -408,4 +576,18 @@ test('preflight validates amounts without any writes', async () => {
   const h = harness();
   await h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 25, dueDate: '2026-09-24', validateOnly: true });
   assert.equal(h.writes.length, 0);
+});
+
+
+test('observations edits and clearing are saved on the shared request only', async () => {
+  const h = harness();
+  h.get(MODULES.prepaymentRequests, '20').Observations = 'Original instructions';
+  for (const observations of ['Updated instructions\nSecond line', '']) {
+    await h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 100, dueDate: '2026-09-24', observations });
+    assert.equal(h.get(MODULES.prepaymentRequests, '20').Observations, observations);
+    assert.equal(h.get(MODULES.prepayments, '10').Observations, undefined);
+  }
+  await h.context.savePrepaymentEdit(h.state, '30', '10', { amount: 100, dueDate: '2026-09-24' });
+  assert.equal(h.get(MODULES.prepaymentRequests, '20').Observations, '');
+  assert.equal(h.writes.filter(([module, payload]) => module === MODULES.prepaymentRequests && 'Observations' in payload).length, 2);
 });

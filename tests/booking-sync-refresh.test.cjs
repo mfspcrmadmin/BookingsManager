@@ -228,14 +228,14 @@ test('passenger refresh errors propagate instead of announcing a successful admi
   assert.match(f.errors[0], /Passengers unavailable/);
 });
 
-test('audit persistence warnings remain visible after successful queue, full and selective sync', async () => {
+test('successful sync and refresh finish without activity history warnings', async () => {
   for (const action of [...Object.values(actions), f => f.context.onSyncEzusClick({ fromCreateDraft: true })]) {
     const f = setup();
     const pending = action(f);
-    f.finish({ success: true, activity_log_warning: 'Synchronization completed, but the Activity Log could not be created.' });
+    f.finish({ success: true });
     await pending;
     assert.deepEqual(f.errors, []);
-    assert.match(f.notices.at(-1), /Activity Log could not be created/);
+    assert.ok(f.notices.every(notice => !/Activity Log|audit/i.test(notice)));
   }
 });
 

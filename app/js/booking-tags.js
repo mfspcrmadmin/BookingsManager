@@ -1,6 +1,6 @@
 import { simplifyErrorMessage } from "./app-feedback.js";
 import { resolveWidgetRelationship } from "./widget-permissions.js";
-import { crmGetRecord } from "./api.js";
+import { crmGetRecord, crmUpdateRecord } from "./api.js";
 import { MODULES } from "./constants.js";
 import { state } from "./state.js";
 import { escapeHtml } from "./utils.js";
@@ -180,8 +180,10 @@ async function writeJson(entity, record, field, value) {
   }
   if (entity === MODULES.bookings && !canEditTags(field)) throw new Error("These tags are read only for your profile.");
   const json = serializeTags(value);
-  const response = await ZOHO.CRM.API.updateRecord({ Entity: entity, APIData: { id: record.id, [field]: json }, Trigger: [] });
-  const result = response && response.data && response.data[0];
+  const response = entity === MODULES.bookings
+    ? await crmUpdateRecord(entity, { id: record.id, [field]: json }, { expectedRecord: record, trigger: [] })
+    : await ZOHO.CRM.API.updateRecord({ Entity: entity, APIData: { id: record.id, [field]: json }, Trigger: [] });
+  const result = response?.data?.[0] || response;
   if (!result || result.code !== "SUCCESS") throw new Error(result && result.message || "CRM did not confirm the tag update.");
   const saved = await readTagRecord(entity, record.id);
   requireField(saved, field);

@@ -5,7 +5,7 @@ export function assertEzusSyncEditsSaved(state, elements, bookingId) {
     elements.fieldServiceNotes.value !== String(service.Service_Notes || "");
   const statusChanged = service && state.serviceStatusDraftValue &&
     state.serviceStatusDraftValue !== service.Status_EZUS;
-  if (notesChanged || statusChanged || state.serviceStatusSaving || state.draftEditorOpen ||
+  if (state.costBreakdownEditing || notesChanged || statusChanged || state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving || state.serviceLockLoading || state.draftEditorOpen ||
     state.communicationContentEditorOpen || state.communicationInlineEdit || state.draftEditorSaving ||
     state.draftSending) {
     throw new Error("Save or cancel your pending changes before synchronizing or reloading this booking.");

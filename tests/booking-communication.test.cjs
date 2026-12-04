@@ -56,7 +56,7 @@ test("Review Notes retain existing free text without inventing its author or dat
   assert.throws(() => context.changeCommunicationNote(oldText, note));
 });
 
-test("requested text fields and review notes remain editable while 24h notes are unavailable", async () => {
+test("requested text fields and 24h notes are editable", async () => {
   const html = context.renderBookingCommunication({
     Warnings_OP_GE: "Warning", Important_changes_logistic_explanation: "Logistics",
     PAX_INFO_celebrations_special_requests_or_intere: "Birthday", Operations_Notes: "Removed",
@@ -67,11 +67,10 @@ test("requested text fields and review notes remain editable while 24h notes are
   }
   assert.doesNotMatch(html, /Operations Notes|Removed/);
   assert.match(html, /Previous review notes/);
-  assert.equal((html.match(/Manage notes/g) || []).length, 1);
-  assert.doesNotMatch(html, /data-communication-(edit|switch)="h_Notes"/);
-  assert.match(html, /aria-disabled="true" disabled>24h Notes/);
-  assert.match(html, /role="tooltip">24h Notes is a future feature and is not available yet/);
-  await context.openBookingCommunicationEditor({}, "h_Notes", () => assert.fail("Must not save"));
+  assert.equal((html.match(/Manage notes/g) || []).length, 2);
+  assert.match(html, /data-communication-edit="h_Notes"/);
+  assert.match(html, /id="communication-switch-h_Notes"[^>]*aria-selected="true"/);
+  assert.doesNotMatch(html, /future feature|communication-24h-tooltip/);
 });
 
 test("Review Notes from reconfirmationManager retain undated legacy notes", () => {
@@ -136,4 +135,37 @@ test("Review Notes keeps its existing notification save flow", async () => {
   assert.equal(request.expectedNotes, "previous");
   assert.equal(request.notes, "new");
   assert.equal(request.currentUserId, "user");
+});
+
+
+test("24h notes pin first and reject invalid pins and undated data", () => {
+  const pinned = { ...note, id: 'pinned', body: 'Pinned content', pinned: true };
+  const raw = JSON.stringify({ version: 1, notes: [note, pinned] });
+  const html = context.renderBookingCommunication({ h_Notes: raw }, 'h_Notes');
+  assert.ok(html.indexOf('Pinned content') < html.indexOf('Hello'));
+  const unpinned = JSON.parse(context.changeCommunicationNote(raw, { ...pinned, pinned: false }, pinned));
+  assert.equal(unpinned.notes[1].pinned, false);
+  for (const invalid of [{ ...note, pinned: 'yes' }, { ...note, at: '' }]) {
+    assert.throws(() => context.parseNotesField(JSON.stringify({ version: 1, notes: [invalid] }), 'h_Notes'));
+  }
+});
+
+test("24h save uses the shared CRM field without workflows and verifies readback", async () => {
+  const raw = JSON.stringify({ version: 1, notes: [note] });
+  let current = '', writes = 0, mismatch = false;
+  const c = vm.createContext({ Intl, MODULES: { bookings: 'Deals' },
+    crmGetRecord: async () => ({ id: '123', Modified_Time: 'v1', h_Notes: mismatch && writes ? '' : current }),
+    crmUpdateRecord: async (module, payload, options) => {
+      writes++; assert.equal(module, 'Deals'); assert.equal(payload.id, '123');
+      assert.deepEqual(Array.from(options.trigger), []);
+      assert.equal(options.expectedRecord.h_Notes, '');
+      current = payload.h_Notes; return { code: 'SUCCESS' };
+    }
+  });
+  vm.runInContext(source.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), c);
+  assert.equal((await c.saveCommunicationNotes('h_Notes', '123', raw, '')).notesJson, raw);
+  await assert.rejects(c.saveCommunicationNotes('h_Notes', '123', raw, ''), /another session/);
+  assert.equal(writes, 1);
+  current = ''; mismatch = true; writes = 0;
+  await assert.rejects(c.saveCommunicationNotes('h_Notes', '123', raw, ''), /could not be verified/);
 });

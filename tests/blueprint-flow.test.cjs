@@ -335,6 +335,8 @@ test("a slow earlier load cannot attach its Blueprint to a newer selected bookin
   c.onCloseBookingReportDialog = () => {};
   c.onCloseCardPurchaseDialog = () => {};
   c.bookingTasks = { reset() {}, async ensure() {} };
+  c.ensureActiveCreatorReports = async () => {};
+  c.buildBookingLabel = booking => booking.id;
   vm.runInContext(require("./helpers/error-messages.cjs") + read("ezus-sync-guard.js").replace(/^export /gm, "") + "\n" + extract(source, "canLeaveBookingWorkspace"), c);
   vm.runInContext(require("./helpers/error-messages.cjs") + extract(source, "clearActiveBookingWorkspace"), c);
   for (const name of ["showLoading", "clearLoading", "indexSteps", "resetServiceFilters", "resetTravelersState", "renderBookingWorkspace", "renderBookingSummary", "ensureDeskTicketLoaded", "applyServiceFilter", "renderSelectionPanel", "renderEmailsPanel", "renderTravelersWorkspace", "renderBookingBrowserPanel", "renderActiveTab", "renderPaymentsWorkspace"]) c[name] = () => {};

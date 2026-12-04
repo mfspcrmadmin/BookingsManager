@@ -73,6 +73,8 @@ export function renderSearchResults(options) {
     ].join("");
   }).join("");
 
+  elements.searchResultsCard.scrollIntoView?.({ block: "nearest" });
+
   Array.prototype.forEach.call(elements.searchResultsBody.querySelectorAll("tr[data-booking-id]"), function (row) {
     row.addEventListener("click", function () {
       const bookingId = row.getAttribute("data-booking-id");
@@ -158,6 +160,8 @@ export function renderActiveTab(elements, state) {
 }
 
 export function setButtonsDisabled(elements, state, disabled) {
+  const serviceBusy = disabled || state.serviceStatusSaving || state.servicePaymentStatusSaving || state.bulkStatusSaving;
+  const serviceRecovery = Boolean(state.serviceUnconfirmedSaves?.[state.selectedService?.id]);
   if (elements.refreshServices) elements.refreshServices.disabled = disabled || !state.selectedBookingId || Boolean(state.servicesRefreshing);
   const hasSelectedServices = Object.keys(state.selectedServiceIds).length > 0;
   if (elements.bulkRequestPrepayment) elements.bulkRequestPrepayment.disabled = disabled || !hasSelectedServices;
@@ -193,17 +197,18 @@ export function setButtonsDisabled(elements, state, disabled) {
   }
   elements.createAxus.disabled = disabled || !state.selectedBooking;
   elements.syncEzus.disabled = disabled || !state.selectedBooking || state.syncingEzus;
-  [elements.syncProjectInfo, elements.syncTravelers, elements.syncServices, elements.syncContact].forEach(function (button) {
+  [elements.syncProjectInfo, elements.syncTravelers, elements.syncServices, elements.syncContact, elements.recalculateSupplierSettlement].forEach(function (button) {
     if (button) {
       button.disabled = disabled || !state.selectedBooking || state.syncingEzus;
     }
   });
   elements.openBookingReportDialog.disabled = disabled || !state.selectedBooking;
   elements.createPaymentRequest.disabled = disabled || !state.selectedBooking;
-  elements.saveService.disabled = disabled || !state.selectedService;
-  elements.fieldStatusEzus.disabled = disabled || !state.selectedService;
-  if (elements.fieldPaymentStatus) elements.fieldPaymentStatus.disabled = disabled || !state.selectedService || !state.servicePaymentStatusOptions?.length;
-  elements.updateServiceNotes.disabled = disabled || !state.selectedService;
+  elements.saveService.disabled = serviceBusy || !state.selectedService;
+  elements.fieldStatusEzus.disabled = serviceBusy || serviceRecovery || !state.selectedService;
+  if (elements.fieldPaymentStatus) elements.fieldPaymentStatus.disabled = serviceBusy || serviceRecovery || !state.selectedService || !state.servicePaymentStatusOptions?.length;
+  if (elements.fieldServiceNotes) elements.fieldServiceNotes.readOnly = Boolean(serviceBusy || serviceRecovery);
+  elements.updateServiceNotes.disabled = serviceBusy || serviceRecovery || !state.selectedService;
   if (elements.serviceActionPrepayment) {
     elements.serviceActionPrepayment.disabled = disabled || !state.selectedService;
   }
@@ -294,7 +299,7 @@ export function renderServicePaymentStatus(elements, state) {
     ? available.map(option => '<option value="' + escapeHtml(option.value) + '"' + (option.disabled ? ' disabled' : '') + '>' + escapeHtml(option.label === "-None-" ? "Not set" : option.label) + '</option>').join("")
     : '<option value="">' + (state.servicePaymentStatusError ? 'Payment statuses unavailable' : 'Loading payment statuses?') + '</option>';
   select.value = value;
-  select.disabled = Boolean(state.servicePaymentStatusSaving) || !state.selectedService || !options.length;
+  select.disabled = Boolean(state.servicePaymentStatusSaving || state.serviceStatusSaving || state.bulkStatusSaving || state.serviceUnconfirmedSaves?.[state.selectedService?.id]) || !state.selectedService || !options.length;
   select.title = state.servicePaymentStatusError || (state.servicePaymentStatusSaving ? "Saving payment status?" : "Change payment status");
   select.dataset.saving = String(Boolean(state.servicePaymentStatusSaving));
   syncServiceStatusDropdown(select);
@@ -1539,13 +1544,20 @@ export function renderEmailsPanel(elements, state, options) {
     state.selectedDraftIds = {};
   }
   state.selectedDraftIds ||= {};
-  const selectableIds = state.emailDrafts.filter(record => String(record.communication_status || "Draft").toLowerCase() === "draft" && record.service_links_valid !== false && !record.send_blocked).map((record, index) => getMailRecordId(record, index, "drafts"));
+  const selectableIds = state.emailDrafts.filter(record => String(record.communication_status || "Draft").toLowerCase() === "draft").map((record, index) => getMailRecordId(record, index, "drafts"));
   for (const id of Object.keys(state.selectedDraftIds)) if (!selectableIds.includes(id)) delete state.selectedDraftIds[id];
   const selectedDraftCount = Object.keys(state.selectedDraftIds).length;
+  const blockedSelection = state.emailDrafts.filter((record, index) => state.selectedDraftIds[getMailRecordId(record, index, "drafts")] && (record.service_links_valid === false || record.send_blocked || record.requires_regeneration || state.communicationEditRecoveries?.[record.communication_id]));
+  const selectionWarning = blockedSelection.length ? "Cannot send this selection. Review: " + blockedSelection.map(getMailSubject).join("; ") + ". You can still delete the selected drafts." : "";
   const selectionBusy = state.draftEditorSaving || state.draftBatchSending || state.draftEditorOpen || state.communicationContentEditorOpen || state.emailsLoading || state.draftDeleteConfirmOpen;
   if (elements.mailBulkDraftActions) {
     elements.mailBulkDraftActions.hidden = selectedStatus !== "Draft" || !state.selectedBooking || !activeCount;
-    elements.mailSendSelected.disabled = !selectedDraftCount || Boolean(selectionBusy);
+    elements.mailSendSelected.disabled = !selectedDraftCount || Boolean(selectionBusy) || blockedSelection.length > 0;
+    elements.mailSendSelected.title = selectionWarning;
+    if (elements.mailBulkValidation) {
+      elements.mailBulkValidation.hidden = !selectionWarning || selectedStatus !== "Draft";
+      elements.mailBulkValidation.textContent = selectionWarning;
+    }
     elements.mailSendSelected.textContent = "Send (" + selectedDraftCount + ")";
     elements.mailDeleteSelected.disabled = !selectedDraftCount || Boolean(selectionBusy);
     elements.mailDeleteSelected.textContent = "Delete (" + selectedDraftCount + ")";
@@ -1639,14 +1651,14 @@ export function renderEmailsPanel(elements, state, options) {
     return;
   }
 
-  if (selectedCacheKey && state.mailViewerLoadingKey === selectedCacheKey && !selectedContentRecord) {
+  if (selectedCacheKey && !selectedContentRecord && (state.mailViewerLoadingKey === selectedCacheKey || (selectedRecord.content_loaded === false && state.mailViewerErrorKey !== selectedCacheKey))) {
     elements.mailViewerEmpty.hidden = false;
     elements.mailViewerContent.hidden = true;
     elements.mailViewerActions.hidden = true;
     elements.mailDraftEditor.hidden = true;
     elements.mailDraftDebugId.hidden = true;
     elements.mailViewerBody.hidden = false;
-    elements.mailViewerEmpty.textContent = "Loading full draft content...";
+    elements.mailViewerEmpty.innerHTML = '<span class="table-loading-indicator" aria-hidden="true"></span> Loading full draft content...';
     elements.mailViewerBody.innerHTML = buildMailViewerMarkup("");
     return;
   }
@@ -1723,7 +1735,8 @@ export function renderEmailsPanel(elements, state, options) {
   elements.mailResendEdit.disabled = !isSentCommunication || state.draftEditorSaving || state.draftEditorOpen || state.outlookConfirmOpen;
   elements.mailForward.disabled = !isSentCommunication || state.draftEditorSaving || state.draftEditorOpen || state.outlookConfirmOpen;
   if (elements.mailSendDraft) {
-    elements.mailSendDraft.disabled = isSentCommunication || viewerRecord.service_links_valid === false || Boolean(viewerRecord.send_blocked) || Boolean(state.communicationEditRecoveries?.[viewerRecord.communication_id]) || state.draftEditorSaving || state.draftEditorOpen || state.outlookConfirmOpen;
+    elements.mailSendDraft.disabled = isSentCommunication || viewerRecord.service_links_valid === false || Boolean(viewerRecord.send_blocked) || Boolean(viewerRecord.requires_regeneration) || Boolean(state.communicationEditRecoveries?.[viewerRecord.communication_id]) || state.draftEditorSaving || state.draftEditorOpen || state.outlookConfirmOpen;
+    elements.mailSendDraft.title = viewerRecord.service_links_valid === false ? "Review service links before sending." : viewerRecord.requires_regeneration ? "Regenerate the draft and review its content before sending." : viewerRecord.send_blocked ? "Review this draft before sending." : "";
     elements.mailSendDraft.hidden = isSentCommunication;
     elements.mailSendDraft.textContent = state.draftSending ? "Sending..." : "Send";
   }
@@ -1737,10 +1750,10 @@ export function renderEmailsPanel(elements, state, options) {
     elements.mailDeleteDraft.title = isSentCommunication ? "Sent communications cannot be deleted." : "";
   }
   if (elements.mailRegenerateDraft) {
-    elements.mailRegenerateDraft.disabled = isSentCommunication || state.draftEditorSaving || state.draftEditorOpen || state.outlookConfirmOpen || state.draftDeleteConfirmOpen;
+    elements.mailRegenerateDraft.disabled = isSentCommunication || viewerRecord.service_links_valid === false || state.draftEditorSaving || state.draftEditorOpen || state.outlookConfirmOpen || state.draftDeleteConfirmOpen;
     elements.mailRegenerateDraft.hidden = isSentCommunication;
     elements.mailRegenerateDraft.textContent = state.draftEditorSaving ? "Regenerating..." : "Regenerate Draft";
-    elements.mailRegenerateDraft.title = isSentCommunication ? "Sent communications cannot have their draft regenerated." : "";
+    elements.mailRegenerateDraft.title = isSentCommunication ? "Sent communications cannot have their draft regenerated." : viewerRecord.service_links_valid === false ? "Review and save the current services before regenerating this draft." : "";
   }
   elements.mailDraftEditor.hidden = !state.draftEditorOpen;
   const editorTarget = "content";
@@ -1848,10 +1861,10 @@ function renderCommunicationServiceEditor(elements, state) {
   const ids = state.draftEditorServiceIds || [];
   const selected = (state.services || []).filter(function (service) { return ids.indexOf(String(service.id)) !== -1; });
   elements.mailEditServicesList.innerHTML = selected.length ? selected.map(function (service) {
-    return '<div class="mail-edit-service-row"><span>' + escapeHtml(service.Name || service.Product_Description || "Service") + '</span><button type="button" data-remove-communication-service="' + escapeHtml(String(service.id)) + '" aria-label="Remove service">×</button></div>';
+    return '<div class="mail-edit-service-row"><span>' + escapeHtml([service.Service_Date, service.Product_Description || service.Name || "Service", getServiceSupplierName(service)].filter(Boolean).join(" | ")) + '</span><button type="button" data-remove-communication-service="' + escapeHtml(String(service.id)) + '" aria-label="Remove service">&times;</button></div>';
   }).join("") : '<p class="mail-services-empty">No services associated with this communication.</p>';
   elements.mailEditServiceOptions.innerHTML = (state.services || []).filter(function (service) { return ids.indexOf(String(service.id)) === -1; }).map(function (service) {
-    return '<option value="' + escapeHtml(String(service.id)) + ' | ' + escapeHtml(service.Name || service.Product_Description || "Service") + ' | ' + escapeHtml(getServiceSupplierName(service)) + '"></option>';
+    return '<option value="' + escapeHtml([String(service.id), service.Service_Date, service.Product_Description || service.Name || "Service", getServiceSupplierName(service)].filter(Boolean).join(" | ")) + '"></option>';
   }).join("");
 }
 
@@ -1860,11 +1873,13 @@ function renderCommunicationServices(element, record, state) {
     return;
   }
   const issues = Array.isArray(record?.service_link_errors) ? record.service_link_errors : [];
-  const warning = record?.service_links_valid === false ? '<p class="mail-services-empty" role="alert">Service links need review. ' + escapeHtml(issues.join(" ")) + '</p>' : "";
+  const needsReview = record?.service_links_valid === false;
+  const needsRegeneration = Boolean(record?.requires_regeneration) || record?.render_status === "Failed";
+  const warning = needsReview || needsRegeneration ? '<div class="mail-draft-warning" role="note"><strong>' + (needsReview ? 'Service links need review' : 'Regenerate draft before sending') + '</strong><p>' + (needsReview ? 'A linked service is missing or could not be verified. Select the current services, save and regenerate this draft before sending.' : 'Services or draft content need to be rebuilt. Regenerate the draft and review the new content before sending.') + '</p><button type="button" class="button tertiary compact" data-review-communication-services' + (state.draftEditorSaving || state.draftSending || state.draftEditorOpen || state.outlookConfirmOpen || String(record.communication_status).toLowerCase() === "sent" ? ' disabled' : '') + '>Review services</button>' + (issues.length ? '<details><summary>Details</summary><p>' + escapeHtml(issues.join(" ")) + '</p></details>' : '') + '</div>' : "";
 
   const recordId = String(record && (record.draft_id || record.id || record.communication_id) || "");
   if (element.dataset.recordId !== recordId) {
-    element.open = false;
+    element.open = needsReview || needsRegeneration;
     element.dataset.recordId = recordId;
   }
 
@@ -1909,7 +1924,8 @@ function renderMailList(records, tabName, selectedRecordId, emptyMessage, select
     const toValue = formatMailValue(getMailField(record, ["to", "To", "to_address", "To_Address", "recipient", "Recipient"]));
     const timeValue = getMailRecordTimeValue(record);
     const selectedClass = recordId === selectedRecordId ? " active" : "";
-    const selectable = String(record.communication_status || "Draft").toLowerCase() === "draft" && record.service_links_valid !== false && !record.send_blocked;
+    const selectable = String(record.communication_status || "Draft").toLowerCase() === "draft";
+    const warning = record.service_links_valid === false ? "Service links need review" : record.requires_regeneration || record.render_status === "Failed" ? "Regenerate draft before sending" : record.send_blocked ? "Draft needs review" : "";
 
     return [
       '<article class="mail-list-item' + selectedClass + (selectable ? ' has-draft-selection' : '') + '" data-mail-tab="' + escapeHtml(tabName) + '" data-mail-record-id="' + escapeHtml(recordId) + '">',
@@ -1917,6 +1933,7 @@ function renderMailList(records, tabName, selectedRecordId, emptyMessage, select
       '  <div class="mail-list-item-time">' + escapeHtml(timeValue ? formatDateTime(timeValue) : "-") + "</div>",
       '  <strong class="mail-list-item-subject">' + escapeHtml(subject) + "</strong>",
       renderMailRow("To", toValue || "-"),
+      warning ? '<span class="mail-draft-warning-label" role="note">' + escapeHtml(warning) + '</span>' : '',
       "</article>"
     ].join("");
   }).join("");
@@ -2535,7 +2552,9 @@ function renderServiceSelectionCell(service, state) {
   const label = notes ? "View service notes" : "No service notes";
 
   return '<td class="select-column"><div class="service-select-control">' +
-    '<input class="table-checkbox service-select-checkbox" type="checkbox" data-service-checkbox="' + escapeHtml(service.id) + '"' + (state.selectedServiceIds[service.id] ? " checked" : "") + ' aria-label="Select service">' +
+    (state.bulkStatusSaving && String(state.bulkStatusActiveServiceId || '') === String(service.id)
+      ? '<span class="service-row-status-spinner" role="status" aria-label="Updating service status" title="Updating service status"></span>'
+      : '<input class="table-checkbox service-select-checkbox" type="checkbox" data-service-checkbox="' + escapeHtml(service.id) + '"' + (state.selectedServiceIds[service.id] ? " checked" : "") + (state.bulkStatusSaving ? ' disabled' : '') + ' aria-label="Select service">') +
     '<span class="service-notes-indicator' + (notes ? " has-notes" : "") + '" data-service-notes-indicator tabindex="0" role="img" aria-label="' + escapeHtml(label + ": " + tooltip) + '" data-tooltip="' + escapeHtml(tooltip) + '"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14v12H9l-4 4v-16Z"/><path d="M8 9h8M8 13h5"/></svg></span>' +
     "</div></td>";
 }
@@ -2560,8 +2579,13 @@ export function renderSelectionPanel(elements, state) {
 }
 
 function renderSelectedService(elements, state) {
+  if (state.serviceStatusSaving || state.servicePaymentStatusSaving) return;
   const service = state.selectedService;
   const linkedStep = service.Step && service.Step.id ? state.stepIndex[service.Step.id] || service.Step : service.Step;
+  if (elements.serviceSaveReview) {
+    elements.serviceSaveReview.textContent = state.serviceSaveReviews?.[service.id] || '';
+    elements.serviceSaveReview.hidden = !elements.serviceSaveReview.textContent;
+  }
   const activeTab = state.serviceDetailTab || "basic";
   const savedStatus = service.Status_EZUS || "-None-";
   const selectedStatus = state.serviceStatusDraftValue || savedStatus;
@@ -2569,9 +2593,13 @@ function renderSelectedService(elements, state) {
 
   elements.servicePanel.hidden = false;
   elements.serviceEmpty.hidden = true;
-  elements.saveService.disabled = false;
-  elements.fieldStatusEzus.disabled = false;
-  elements.updateServiceNotes.disabled = false;
+  const recovery = Boolean(state.serviceUnconfirmedSaves?.[service.id]);
+  elements.saveService.disabled = Boolean(state.bulkStatusSaving);
+  elements.saveService.hidden = !recovery && !state.serviceStatusDraftValue;
+  elements.saveService.textContent = recovery ? 'Check save' : 'Update status';
+  elements.fieldStatusEzus.disabled = Boolean(state.bulkStatusSaving || recovery);
+  elements.fieldServiceNotes.readOnly = Boolean(state.bulkStatusSaving || recovery);
+  elements.updateServiceNotes.disabled = Boolean(state.bulkStatusSaving || recovery);
   elements.detailName.textContent = service.Name || "-";
   elements.detailDescription.textContent = service.Product_Description || "-";
   elements.detailDate.textContent = formatDate(service.Service_Date);
@@ -2585,7 +2613,7 @@ function renderSelectedService(elements, state) {
   elements.fieldStatusEzus.value = selectedStatus;
   applyStatusSelectAppearance(elements.fieldStatusEzus, selectedStatus);
   renderServicePaymentStatus(elements, state);
-  elements.fieldServiceNotes.value = service.Service_Notes || "";
+  elements.fieldServiceNotes.value = state.serviceNoteDrafts?.[service.id] ?? service.Service_Notes ?? "";
   elements.serviceActionPrepayment.disabled = false;
   elements.serviceActionCardPurchase.disabled = false;
   elements.serviceActionRenfe.hidden = !showRenfeAction;

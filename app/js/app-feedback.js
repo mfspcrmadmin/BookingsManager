@@ -1,11 +1,14 @@
 const syncGifs = [
-  "sync-typing.gif", "sync-boy.gif", "sync-bean.gif", "sync-kermit.gif", "sync-meditation.gif"
+  "sync-typing.gif", "sync-boy.gif", "sync-bean.gif", "sync-kermit.gif", "sync-meditation.gif", "sync-shrek-donkey.gif"
 ];
 let syncGifTimer;
 let editingRecovery, recoveryTimer;
 let editingContext = () => "";
+let acceptsEditingRecovery = () => true;
 
-export function configureEditingRecovery(getContext) { editingContext = getContext; }
+export function configureEditingRecovery(getContext, accepts = () => true) {
+  editingContext = getContext; acceptsEditingRecovery = accepts;
+}
 
 function stopEditingRecovery() {
   globalThis.clearTimeout?.(recoveryTimer);
@@ -13,7 +16,7 @@ function stopEditingRecovery() {
 }
 
 function captureEditingRecovery(detail, lost) {
-  if (typeof detail?.checkAvailability !== "function") return;
+  if (typeof detail?.checkAvailability !== "function" || !acceptsEditingRecovery(detail)) return;
   stopEditingRecovery();
   const selectors = {
     Deals: ".communication-editor:not(.task-edit-dialog)",
@@ -60,33 +63,37 @@ function renderEditingRecovery(dialog, kind, message) {
   stopEditingRecovery();
   const controls = dialog.querySelector("[data-editing-recovery]");
   const recovery = editingRecovery;
-  const matches = /editing lock|editor lost|another (editor|session)|already open for editing/i.test(String(message?.message || message));
+  const matches = /editing lock|editing connection|editor lost|another (editor|session)|already open for editing/i.test(String(message?.message || message));
   if (kind !== "error" || !matches || !recovery || recovery.context !== editingContext()) {
     controls.hidden = true;
     editingRecovery = undefined;
     return;
   }
   controls.hidden = false;
+  dialog.querySelector("h3").textContent = recovery.lost ? "Editing connection interrupted" : "Record open in another session";
   const current = () => editingRecovery === recovery && dialog.open && recovery.context === editingContext() &&
     (!recovery.root || recovery.root.isConnected && !recovery.root.closest("[hidden]"));
   const status = dialog.querySelector("[data-editing-status]");
   const check = dialog.querySelector("[data-editing-check]");
   const copy = dialog.querySelector("[data-editing-copy]");
   const fallback = dialog.querySelector("[data-editing-text]");
+  const resumable = (recovery.lost || recovery.canResume) && typeof recovery.resumeEditing === 'function';
   const describe = () => {
-    dialog.querySelector("p").textContent = recovery.lost
+    dialog.querySelector("p").textContent = resumable
+      ? (recovery.holder ? recovery.holder + ' is editing this record. ' : '') + 'Your entered changes are kept. Reconnect editing here when available, or continue on other records.'
+      : recovery.lost
       ? "Tu sesión de edición se ha interrumpido. Copia tu texto antes de cerrar y volver a abrir el formulario."
       : recovery.holder ? recovery.holder + " tiene este registro abierto. Pídele que cierre el editor o cierra tu otra ventana."
         : "Este registro está abierto en otra sesión. Cierra el otro editor para poder continuar.";
   };
   describe();
-  status.textContent = "Comprobaremos automáticamente si ya está disponible.";
+  status.textContent = resumable ? 'Reconnect to restore this editor without closing it.' : "Comprobaremos automáticamente si ya está disponible.";
   fallback.hidden = true;
   fallback.value = "";
   copy.hidden = !recovery.lost || !recovery.root;
   copy.disabled = false;
   check.disabled = false;
-  check.textContent = "Comprobar de nuevo";
+  check.textContent = resumable ? 'Reconnect editing' : "Comprobar de nuevo";
   const poll = () => {
     if (current() && !recovery.available) recoveryTimer = globalThis.setTimeout?.(() => {
       if (document.hidden) poll();
@@ -102,11 +109,13 @@ function renderEditingRecovery(dialog, kind, message) {
     check.textContent = "Comprobando…";
     status.textContent = "Comprobando si puedes volver a abrir el registro…";
     try {
-      const result = await recovery.checkAvailability();
+      const result = resumable ? await recovery.resumeEditing() : await recovery.checkAvailability();
       if (!current()) return;
       recovery.available = result.available === true;
       if (recovery.available) {
-        status.textContent = recovery.lost
+        status.textContent = result.resumed === true
+          ? 'Editing reconnected. Close this notice and continue in the same editor. Your text has been kept; saving checks the latest CRM data.'
+          : recovery.lost
           ? "Ya está disponible. Copia tu texto, cierra y vuelve a abrir el formulario para revisar los datos actuales."
           : "Ya está disponible. Cierra este aviso y vuelve a abrir el registro para editarlo.";
       } else {
@@ -115,7 +124,7 @@ function renderEditingRecovery(dialog, kind, message) {
         status.textContent = "Sigue abierto en otra sesión. Volveremos a comprobarlo automáticamente.";
       }
     } catch (_) {
-      if (current()) status.textContent = "No se pudo comprobar. Revisa tu conexión y pulsa «Comprobar de nuevo».";
+      if (current()) status.textContent = resumable ? 'Could not reconnect yet. Your text is kept. Check your connection and try Reconnect editing again.' : "No se pudo comprobar. Revisa tu conexión y pulsa «Comprobar de nuevo».";
       // Network errors require a deliberate retry; do not loop on failures.
       return;
     } finally {
@@ -123,7 +132,7 @@ function renderEditingRecovery(dialog, kind, message) {
       if (current()) {
         check.disabled = recovery.available;
         check.setAttribute("aria-busy", "false");
-        check.textContent = recovery.available ? "Disponible para reabrir" : "Comprobar de nuevo";
+        check.textContent = resumable ? recovery.available ? 'Editing reconnected' : 'Reconnect editing' : recovery.available ? "Disponible para reabrir" : "Comprobar de nuevo";
       }
     }
     poll();
@@ -148,7 +157,7 @@ function renderEditingRecovery(dialog, kind, message) {
       }
     } finally { if (current()) copy.disabled = false; }
   };
-  poll();
+  if (!resumable) poll();
 }
 
 function stopSyncGifRotation() {
@@ -189,14 +198,15 @@ export function clearFeedback(kind) {
 }
 
 export function simplifyErrorMessage(text) {
+  if (/Arrival and departure dates are required.*YYYY-MM-DD/i.test(text)) return "Fill in both the arrival and departure dates in the booking details before continuing.";
   if (/being edited by|another (editor|session)|already open for editing/i.test(text)) {
     const holder = text.match(/being edited by (.+?) in another/i)?.[1];
     return (holder ? holder + " has this record open." : "This record is open in another session.") +
       " Close the other editor, or ask its user to close it. Then reopen here. If that window crashed, wait 90 seconds and reopen. Older sessions may take up to 30 minutes.";
   }
-  if (/editing lock|editor lost|lease.*(expired|lost|session)/i.test(text)) {
+  if (/editing lock|editing connection|editor lost|lease.*(expired|lost|session)/i.test(text)) {
     if (/save to finish|already being saved/i.test(text)) return "Saving is still in progress. Wait for the result before closing this editor.";
-    return "Your editing session could not be confirmed. Copy any unsaved text, then close and reopen the editor. Check the latest data before saving.";
+    return "The editing connection could not be restored. Your entered changes are kept. Try saving again to reconnect. You can continue working on other records.";
   }
   // Keep partial-success and recovery directions even when they include a
   // provider error: simplifying those away can encourage a duplicate write.
@@ -300,6 +310,7 @@ export function showFeedback(message, kind = "info", options = {}) {
   dialog.setAttribute("role", loading ? "dialog" : kind === "error" ? "alert" : "status");
   dialog.querySelector("h3").textContent = loading ? progress ? "Syncing with Ezus" : "Please wait" : kind === "error" ? "Unable to complete" : "Information";
   dialog.querySelector("p").textContent = formatFeedbackMessage(message, kind);
+  if (kind === "error" && /(?:arrival|departure).*date|booking dates/i.test(dialog.querySelector("p").textContent)) dialog.querySelector("h3").textContent = "Complete the booking dates";
   dialog.querySelector("[data-feedback-spinner]").hidden = !loading || !!progress;
   const syncGif = dialog.querySelector("[data-feedback-sync-gif]");
   const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;

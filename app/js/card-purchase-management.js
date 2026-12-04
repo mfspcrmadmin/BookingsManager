@@ -47,8 +47,6 @@ export async function openCardPurchaseDeletion(elements, state, recordId, onDele
   const bookingId = String(state.selectedBookingId);
   const record = await getEditableRecord(state, bookingId, recordId);
   if (String(state.selectedBookingId) !== bookingId || document.querySelector(".card-purchase-management-dialog")) return;
-  await recordEditLocks.begin(MODULES.cardPurchases, recordId);
-  state.recordEditingLocksActive = true;
   const dialog = document.createElement("dialog");
   dialog.className = "booking-prepayment-details prepayment-management-dialog card-purchase-management-dialog";
   dialog.setAttribute("data-edit-resource", MODULES.cardPurchases + ":" + recordId);
@@ -61,14 +59,13 @@ export async function openCardPurchaseDeletion(elements, state, recordId, onDele
   dialog.querySelector("[data-dismiss]").onclick = close;
   dialog.querySelector("[data-cancel]").onclick = close;
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
-  dialog.addEventListener("close", () => { void recordEditLocks.release(MODULES.cardPurchases, recordId).catch(() => {}); dialog.remove(); previousFocus?.focus(); }, { once: true });
+  dialog.addEventListener("close", () => { dialog.remove(); previousFocus?.focus(); }, { once: true });
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy) return;
     busy = true; submit.disabled = true;
     feedback.textContent = "Deleting card transaction…";
     try {
-      await recordEditLocks.check(MODULES.cardPurchases, recordId);
       // Read CRM again after confirmation; the accounting state may have changed.
       await deleteCardPurchase(state, bookingId, recordId, record.Modified_Time);
     } catch (error) {
@@ -162,8 +159,6 @@ export async function openCardPurchaseManagement(elements, state, recordId, onSa
   if (String(state.selectedBookingId) !== bookingId || document.querySelector(".card-purchase-management-dialog")) return;
   const accountId = lookupId(record.Card_Payment_Account);
   if (accountId && !accounts.some(row => String(row.id) === accountId)) accounts.unshift({ id: accountId, Name: record.Card_Payment_Account.name || "Current account" });
-  await recordEditLocks.begin(MODULES.cardPurchases, recordId);
-  state.recordEditingLocksActive = true;
   const dialog = document.createElement("dialog");
   dialog.className = "booking-prepayment-details prepayment-management-dialog card-purchase-management-dialog";
   dialog.setAttribute("data-edit-resource", MODULES.cardPurchases + ":" + recordId);
@@ -184,7 +179,7 @@ export async function openCardPurchaseManagement(elements, state, recordId, onSa
   dialog.querySelector("[data-dismiss]").onclick = close;
   dialog.querySelector("[data-cancel]").onclick = close;
   dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
-  dialog.addEventListener("close", () => { void recordEditLocks.release(MODULES.cardPurchases, recordId).catch(() => {}); dialog.remove(); previousFocus?.focus(); }, { once: true });
+  dialog.addEventListener("close", () => { dialog.remove(); previousFocus?.focus(); }, { once: true });
   input("documents").onchange = event => {
     values.files = Array.from(event.target.files, file => ({ file }));
     const selected = dialog.querySelector("[data-selected-files]");
@@ -201,7 +196,6 @@ export async function openCardPurchaseManagement(elements, state, recordId, onSa
     submit.ariaBusy = "true";
     submit.textContent = "Saving…";
     try {
-      await recordEditLocks.check(MODULES.cardPurchases, recordId);
       await saveCardPurchaseEdit(state, bookingId, recordId, values);
     } catch (error) {
       feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again.");

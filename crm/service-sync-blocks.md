@@ -1,5 +1,83 @@
 # Sincronización de servicios por bloques
 
+## Nuevo intento desde Sync — 27/11/2026
+
+Diagnóstico posterior de MFSP2607422: la operación `616617000180273177`
+conservaba project, travelers y services_plan confirmados; no había bloques
+de escritura reclamados. El mensaje de `widget_workflowrecovery` procedía
+de su catch genérico y no permite reconstruir la excepción original.
+Se publicó y releyó una mejora del catch que devuelve el detalle nativo,
+limitado a 1.200 caracteres y con URLs y Bearer ocultos, junto con la identidad
+de operación. No cambia checkpoints ni repite escritores. El fallo de fondo
+sigue sin identificar hasta disponer de ese detalle; no se ejecutó una
+continuación real para obtenerlo.
+
+Publicados y releídos `widget_operationcheckpoint` y
+`wmc_syncprojectfromezus`; ambos conservan REST desactivado. Una solicitud nueva
+sin `operation_id` cierra los intentos de sincronización pendientes anteriores
+antes de abrir su nuevo journal. Las continuaciones con identidad explícita
+conservan su operación y omiten las fases confirmadas como hasta ahora.
+
+El cierre automático adquiere la guardia de cada operación, relee su cabecera
+y comprueba su historial completo. Solo admite fases activas Completed o
+Failed con `retry_safe=true`. Conserva los recibos y todos los datos de negocio;
+marca la cabecera Superseded, libera su clave y registra actor, fecha y
+`stop_reason=new_sync_request`. Relee el cierre antes de permitir un nuevo
+intento. Una reclamación atrasada vuelve a leer la cabecera bajo guardia y no
+puede iniciar escritores de una operación ya cerrada. Started, Uncertain,
+fallos sin evidencia de reintento seguro e historia incompleta requieren
+comprobar su resultado. El mero paso del tiempo no permite repetirlos.
+
+El coordinador conserva ahora el mensaje del fallo de viajeros en su
+checkpoint para que la recuperación muestre la causa concreta.
+
+El widget local permite que el botón Sync llegue al coordinador cuando solo
+hay sincronizaciones pendientes sin fases inciertas o en ejecución. Mantiene
+el bloqueo de operaciones previas de preparación y asignación. El servidor
+decide el cierre con lecturas actuales; el estado del navegador no lo autoriza.
+Este cambio del widget está pendiente de publicación, sin empaquetado.
+
+Validación: 82 pruebas locales de recuperación, reinicio y reservas pasadas;
+11 escenarios en memoria de la rama de cierre y 6 de la rama del coordinador,
+extraídas de las fuentes remotas mantenidas solo en memoria. Son simulaciones
+con CRM sustituido, no pruebas de ejecución Deluge real. Publicación y fuente
+releída verificadas; no se ejecutaron sincronizaciones ni se cerraron los
+intentos reales de los viajes para probar el cambio.
+
+## Recuperación automática de planes desactualizados — 23/11/2026
+
+Publicados y releídos `widget_operationcheckpoint` y `sync_serviceblockclaim`.
+Cuando una comparación de origen invalida un manifiesto v1 o v2, el coordinador
+prepara un plan v2 con los datos actuales de Ezus y los registros actuales de CRM.
+La sustitución mantiene la misma operación y requiere una guardia exclusiva,
+vínculo de proyecto válido, coincidencia del manifiesto anterior y todas las
+escrituras anteriores confirmadas o rechazadas con `retry_safe=true`.
+
+El manifiesto anterior se archiva en el journal antes de sustituirlo. Sus recibos
+permanecen intactos. El nuevo plan usa fases `services_bN` con números nuevos y
+vuelve a comparar el contenido con CRM mediante los escritores existentes;
+no reutiliza rangos antiguos ni interpreta un recibo anterior como prueba de
+que el contenido actual ya está importado. Las bajas se recalculan desde el
+estado actual y conservan sus comprobaciones existentes. El reemplazo devuelve
+un checkpoint confirmado y el continuador del widget sigue en la misma operación.
+
+Una solicitud atrasada no puede reclamar un bloque retirado: la reclamación
+comprueba el manifiesto vigente bajo la misma guardia. Started y Uncertain,
+fallos sin evidencia de reintento seguro, cambios de vínculo, historia incompleta
+o capacidad excedida siguen deteniendo la ejecución. Esta corrección no añade
+reconciliación automática de resultados inciertos ni ejecución en segundo plano
+cuando se cierra el navegador. Las operaciones de otros tipos conservan sus reglas.
+
+Validación: 78 pruebas locales de widget/auditoría y 12 escenarios de simulación
+en memoria de las fuentes modificadas con CRM y guardias simulados, incluidos
+plan v1/v2 cambiado, recibos conservados, próxima reclamación, solicitud atrasada,
+guardia ocupada, rechazo del archivo y lectura que confirma una actualización
+sin respuesta. Son comprobaciones de control de flujo; no prueban ejecución
+Deluge real ni sustituyen aceptación funcional. No se ejecutó una sincronización
+real ni se modificaron los checkpoints del viaje MFSP26101039 para verificar
+publicación. No requiere cambios de código del widget para continuar; la nueva
+prueba de su contrato queda local. Fuentes remotas mantenidas solo en memoria.
+
 Implementación y publicación verificadas el 18 de noviembre de 2026.
 
 ## Motivo

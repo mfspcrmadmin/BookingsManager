@@ -14,7 +14,7 @@ for (const mode of ["pending", "rejected"]) {
     let resizeCalls = 0;
     const ZOHO = { embeddedApp: { init: async () => {} }, CRM: { UI: { Resize: async () => { resizeCalls++; } } } };
     const context = vm.createContext({
-      state: {}, elements: {}, ZOHO, window: { ZOHO }, console: { warn: noop },
+      state: {}, elements: {}, ZOHO, window: { ZOHO, addEventListener: noop }, console: { warn: noop },
       createReviewNotesNavigation: () => ({ receive: noop, start: async () => {} }), registerZohoEmbeddedAppListeners: noop,
       parsePrepaymentTarget: noop, parseBookingTarget: noop,
       configureServicesController: noop, loadBookingWorkspace: noop, onSyncEzusClick: noop,

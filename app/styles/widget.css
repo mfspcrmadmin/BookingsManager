@@ -5054,9 +5054,10 @@ dialog.create-ezus-dialog:has([data-result][data-state="error"]) { width: min(60
 .mail-to-contacts-button:not(:disabled):active { transform: scale(.94); }
 
 .prepayment-status-heading { display: inline-flex; align-items: center; gap: 6px; }
-.prepayment-status-heading .prepayment-status-help { display: inline-grid; place-items: center; flex: none; width: 24px; height: 24px; min-height: 0; padding: 3px; border: 0; border-radius: 5px; background: transparent; color: #667085; cursor: pointer; vertical-align: middle; }
-.prepayment-status-help svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
-.prepayment-status-heading .prepayment-status-help:hover, .prepayment-status-heading .prepayment-status-help[aria-expanded="true"] { background: #edf3ef; color: #285b45; }
+.prepayment-status-help { appearance: none; -webkit-appearance: none; display: inline-grid; place-items: center; flex: 0 0 28px; box-sizing: border-box; width: 28px; height: 28px; min-height: 0; margin: 0 0 0 4px; padding: 4px; border: 1px solid transparent; border-radius: 50%; background: transparent; box-shadow: none; color: #638274; cursor: pointer; vertical-align: middle; transform: none; transition: background-color .15s, border-color .15s, color .15s, transform .15s; }
+.prepayment-status-help svg { display: block; flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.prepayment-status-help:hover { background: #edf5f0; border-color: #d5e7dc; color: #24674d; transform: translateY(-1px); }
+.prepayment-status-help:active { background: #dceee3; border-color: #bbd8c8; color: #19553e; transform: scale(.92); box-shadow: none; }
 .prepayment-status-help:focus-visible { outline: 2px solid #52856b; outline-offset: 2px; }
 .prepayment-status-pair { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; max-width: 100%; vertical-align: middle; white-space: normal; }
 .prepayment-request-card .services-table td { vertical-align: middle; }
@@ -5065,12 +5066,21 @@ dialog.create-ezus-dialog:has([data-result][data-state="error"]) { width: min(60
 .prepayment-status-pair .prepayment-payment-meaning { flex: none; white-space: nowrap; }
 .prepayment-status-pair .is-to-pay { background: #fff5df; color: #75551b; }
 .prepayment-status-pair .is-paid { background: #eaf5ee; color: #286044; }
-.prepayment-status-popover { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: min(350px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 16px; border: 1px solid #dce2df; border-radius: 10px; background: #fff; color: #344054; box-shadow: 0 8px 28px #18372a24; font: 400 13px/1.55 var(--font-body, Arial, sans-serif); text-align: left; white-space: normal; z-index: 2000; }
-.prepayment-status-popover h3 { margin: 0 0 12px; font-size: 14px; font-weight: 650; color: #263d32; }
-.prepayment-status-popover section + section { border-top: 1px solid #e7ebe8; margin-top: 12px; padding-top: 12px; }
-.prepayment-status-popover h4 { margin: 0 0 5px; font-size: 13px; font-weight: 600; color: #344054; }
-.prepayment-status-popover ul { padding-left: 18px; margin: 0; }
-.prepayment-status-popover li + li { margin-top: 3px; }
+.prepayment-status-popover { position: fixed; inset: auto; margin: 0; box-sizing: border-box; width: min(350px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow: auto; padding: 16px; border: 1px solid #dce7e1; border-radius: 14px; background: #fff; color: #344054; box-shadow: 0 12px 36px #18372a20; font: 400 12px/1.5 var(--font-body, Arial, sans-serif); text-align: left; white-space: normal; z-index: 2000; }
+.prepayment-status-popover-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.prepayment-status-popover h3 { margin: 0; font-size: 14px; font-weight: 650; color: #263d32; }
+.prepayment-status-popover-close { display: inline-grid; place-items: center; flex: 0 0 26px; width: 26px; height: 26px; padding: 4px; border: 0; border-radius: 7px; background: #f4f6f5; color: #667085; cursor: pointer; }
+.prepayment-status-popover-close:hover { background: #e8f3ed; color: #16735b; }
+.prepayment-status-popover-close svg { width: 18px; height: 18px; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.prepayment-status-popover-close:focus-visible { outline: 2px solid #52856b; outline-offset: 2px; }
+.prepayment-status-popover section + section { border-top: 1px solid #edf0ee; margin-top: 14px; padding-top: 14px; }
+.prepayment-status-popover h4 { display: inline-flex; align-items: center; margin: 0 0 8px; padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+.prepayment-status-popover .is-paid h4 { background: #eaf5ee; color: #286044; }
+.prepayment-status-popover .is-to-pay h4 { background: #fff5df; color: #75551b; }
+.prepayment-status-popover ul { display: flex; flex-wrap: wrap; gap: 5px; padding: 0; margin: 0; list-style: none; }
+.prepayment-status-popover li { max-width: 100%; padding: 3px 7px; border-radius: 5px; background: #f3f5f4; color: #475467; overflow-wrap: anywhere; }
+.prepayment-status-popover .prepayment-status-explanation { margin: 9px 0 0; color: #667085; font-size: 11px; line-height: 1.5; }
+@media (prefers-reduced-motion: reduce) { .prepayment-status-help { transition: none; } .prepayment-status-help:hover, .prepayment-status-help:active { transform: none; } }
 .prepayment-status-popover:focus-visible { outline: 2px solid #52856b; outline-offset: -2px; }
 .workflow-recovery { margin-top: 10px; padding: 12px 16px; border: 1px solid #dfe7e5; border-radius: 14px; background: #fff; color: var(--text); font-size: 12px; box-shadow: 0 2px 8px rgba(24, 51, 42, .025); }
 .workflow-recovery-heading, .workflow-recovery-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }

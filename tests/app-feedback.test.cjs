@@ -46,6 +46,14 @@ function setup(reducedMotion = false, root) {
   return { context, dialog: () => dialog, created: () => created, timers, events, timeouts };
 }
 
+test('legacy technical date errors explain what must be filled in and use a validation title', () => {
+  const f = setup();
+  f.context.setError({}, 'Arrival and departure dates are required in CRM in YYYY-MM-DD format. Review the booking dates before continuing; any linked Ezus project is preserved.');
+  assert.equal(f.dialog().querySelector('h3').textContent, 'Complete the booking dates');
+  assert.match(f.dialog().querySelector('p').textContent, /Fill in both the arrival and departure dates/);
+  assert.doesNotMatch(f.dialog().querySelector('p').textContent, /YYYY-MM-DD|Pending operations/);
+});
+
 test("loading becomes a closable error and cleanup does not dismiss it", () => {
   const { context, dialog, created } = setup();
   context.setNotice({}, "Saving...", { loading: true });
@@ -65,7 +73,7 @@ test("loading becomes a closable error and cleanup does not dismiss it", () => {
   assert.equal(dialog().open, false);
 });
 
-test("sync rotates only the five retained GIFs without repeats and preserves the timer across phases", () => {
+test("sync rotates all six GIFs without repeats and preserves the timer across phases", () => {
   const { context, dialog, timers } = setup();
   const loading = { loading: true, progress: { completed: 0, total: 6 } };
   context.setNotice({}, "Syncing", loading);
@@ -75,9 +83,9 @@ test("sync rotates only the five retained GIFs without repeats and preserves the
   context.setNotice({}, "Next phase", loading);
   assert.equal([...timers.values()][0], timer);
   assert.equal(sources.has(image.getAttribute('src')), true);
-  for (let i = 0; i < 4; i++) { timer(); sources.add(image.getAttribute('src')); }
-  assert.equal(sources.size, 5);
-  assert.deepEqual([...sources].sort(), ['sync-bean.gif', 'sync-boy.gif', 'sync-kermit.gif', 'sync-meditation.gif', 'sync-typing.gif'].map(name => 'assets/' + name));
+  for (let i = 0; i < 5; i++) { timer(); sources.add(image.getAttribute('src')); }
+  assert.equal(sources.size, 6);
+  assert.deepEqual([...sources].sort(), ['sync-bean.gif', 'sync-boy.gif', 'sync-kermit.gif', 'sync-meditation.gif', 'sync-shrek-donkey.gif', 'sync-typing.gif'].map(name => 'assets/' + name));
   assert.equal(sources.has('assets/sync-typing.gif'), true);
   for (const source of sources) assert.equal(fs.existsSync(path.join(__dirname, '../app', source)), true);
   const previous = image.getAttribute('src');
@@ -152,7 +160,7 @@ test("editing errors explain how to recover without exposing module IDs", () => 
   assert.match(text, /90 seconds/);
   assert.match(text, /30 minutes/);
   assert.doesNotMatch(text, /Booking_Services|123/);
-  assert.match(context.formatFeedbackMessage("This editor lost its editing lock.", "error"), /Copy any unsaved text/);
+  assert.match(context.formatFeedbackMessage("This editor lost its editing lock.", "error"), /entered changes are kept.*saving again/);
 });
 
 test("technical errors are simplified while business and recovery instructions survive", () => {
@@ -170,6 +178,16 @@ function recoveryRoot() {
   return { isConnected: true, dataset: { editResource: "Deals:1" }, closest: () => null, getClientRects: () => [1], querySelectorAll: () => [] };
 }
 
+test('late lock events from another booking cannot replace the current recovery notice', () => {
+  const f = setup();
+  f.context.configureEditingRecovery(() => 'booking-1', detail => detail.id === '1');
+  f.events.get('record-edit-lock-blocked')({ detail: { module: 'Deals', id: '1', holder: 'Ana', checkAvailability: async () => ({ available: false }) } });
+  f.events.get('record-edit-lock-lost')({ detail: { module: 'Deals', id: '2', holder: 'Wrong booking', checkAvailability: async () => ({ available: true }) } });
+  f.context.setError({}, 'Another session is editing this record');
+  assert.match(f.dialog().querySelector('p').textContent, /Ana/);
+  assert.doesNotMatch(f.dialog().querySelector('p').textContent, /Wrong booking/);
+});
+
 test("blocked session shows its holder and manual checks coalesce until available", async () => {
   const f = setup(); let resolve, calls = 0;
   f.events.get("record-edit-lock-blocked")({ detail: { module: "Deals", id: "1", holder: "Ana", checkAvailability: () => { calls++; return new Promise(done => { resolve = done; }); } } });
@@ -184,6 +202,20 @@ test("blocked session shows its holder and manual checks coalesce until availabl
   resolve({ available: true }); await new Promise(setImmediate);
   assert.match(dialog.querySelector('[data-editing-status]').textContent, /disponible/);
   assert.equal(check.disabled, true); assert.equal(f.timeouts.size, 0);
+});
+test('lost editing sessions reconnect in place without requiring users to copy text or reopen', async () => {
+  const f = setup(); let finish, attempts = 0;
+  const root = recoveryRoot();
+  f.context.document.querySelectorAll = selector => selector.includes('communication-editor') ? [root] : [];
+  f.events.get('record-edit-lock-lost')({ detail: { module: 'Deals', id: '1', checkAvailability: async () => ({ available: true }),
+    resumeEditing: () => { attempts++; return new Promise(resolve => { finish = resolve; }); } } });
+  f.context.setError({}, 'This editor lost its editing lock.');
+  const dialog = f.dialog(), button = dialog.querySelector('[data-editing-check]');
+  assert.equal(button.textContent, 'Reconnect editing');
+  button.onclick(); button.onclick(); assert.equal(attempts, 1);
+  finish({ available: true, resumed: true }); await new Promise(setImmediate);
+  assert.match(dialog.querySelector('[data-editing-status]').textContent, /continue in the same editor/);
+  assert.doesNotMatch(dialog.querySelector('p').textContent, /close and reopen|Copy any/);
 });
 
 test("automatic check updates the holder and dismissal stops polling", async () => {

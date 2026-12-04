@@ -1,0 +1,50 @@
+.booking-special-status { display: contents; }
+.cost-edit { display: flex; align-items: flex-start; gap: 6px; padding: 5px; margin: -5px; border: 0; border-radius: 6px; background: transparent; text-align: left; font: inherit; cursor: pointer; width: 100%; }
+.cost-edit:not(:disabled):hover, .cost-edit:focus-visible { background: #eef4fa; }
+.cost-pencil { opacity: 0; color: #61758a; flex-shrink: 0; }
+.cost-edit:not(:disabled):hover .cost-pencil, .cost-edit:focus-visible .cost-pencil { opacity: 1; }
+.cost-value { white-space: pre-wrap; overflow-wrap: anywhere; color: #75808c; font-weight: 400; }
+.cost-value--blue { color: #285d8e; background: #edf5fd; padding: 4px 6px; border-radius: 5px; }
+.cost-editor { min-width: 0; width: 100%; }
+.cost-editor textarea { box-sizing: border-box; width: 100%; resize: vertical; min-height: 88px; font: inherit; }
+.cost-editor > div { display: flex; justify-content: flex-end; gap: 4px; }
+.cost-editor p { font-size: 12px; overflow-wrap: anywhere; }
+.special-state { color: #667085; font: 400 12px/1.4 var(--font-body); flex-shrink: 0; }
+.special-state--gold { color: #806015; }
+.special-state--info { color: #286591; }
+.special-state--doorways { color: #386e65; }
+.special-state--vip { color: #76558e; }
+.special-state--pending { border-bottom: 1px dotted #98a2b3; }
+.special-handling { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+#summary-content:has(> .special-handling) { container-type: inline-size; container-name: booking-special; }
+@container booking-special (max-width: 520px) { .special-handling { grid-template-columns: minmax(0, 1fr); } }
+.special-handling .special-card { min-width: 0; margin: 0; padding: 14px; background: #fff; border: 1px solid var(--line, #e4e7ec); border-radius: 9px; box-shadow: none; }
+.special-card h2 { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; margin: 0; font: 600 13px/1.4 var(--font-body); color: var(--text, #344054); }
+.special-card-title { display: inline-flex; align-items: baseline; gap: 6px; }
+.special-icon { color: #98a2b3; }
+.special-wow.is-active .special-icon { color: #987521; }
+.special-card--info.is-active .special-icon { color: #286591; }
+.special-card--doorways.is-active .special-icon { color: #386e65; }
+.special-card--vip.is-active .special-icon { color: #76558e; }
+.special-wow.is-active { border-top: 2px solid #c8aa58; }
+.special-description { margin-top: 10px; font: 500 14px/1.5 var(--font-body); }
+.special-description > :first-child { margin-top: 0; }
+.special-description > :last-child { margin-bottom: 0; }
+.special-description p, .special-description ul, .special-description ol { margin-block: 6px; }
+.special-linked-services { margin-top: 12px; font: 400 12px/1.5 var(--font-body); }
+.special-wow .special-linked-services h3 { margin: 0 0 4px; font: 500 11px/1.4 var(--font-body); color: #667085; }
+.special-wow [data-wow-details] { overflow-wrap: anywhere; white-space: pre-wrap; }
+.special-wow table { max-width: 100%; border-collapse: collapse; }
+.special-wow td, .special-wow th { border: 1px solid #e3e7ec; padding: 5px; }
+.special-services { margin: 0; padding-left: 20px; }
+.special-services button { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.special-status-wow .special-status-title { font: 600 12px/1.4 var(--font-body); }
+.special-status-wow.is-active .special-status-title > span { color: #987521; }
+.special-status-description { font: 500 12px/1.5 var(--font-body); color: #344054; overflow-wrap: anywhere; }
+.special-details-link { border: 0; padding: 0; background: transparent; text-align: left; color: #476785; font: 500 11px/1.5 var(--font-body); cursor: pointer; }
+.special-details-link:hover { text-decoration: underline; }
+.special-details-link:focus-visible { outline: 2px solid #476785; outline-offset: 3px; }
+.special-cost.is-secondary { padding-block: 6px; }
+.special-cost.is-secondary > .label { font-size: 10px; color: #7b8491; }
+.special-cost.is-secondary .cost-value { font-size: 11px; }
+@media (max-width: 680px) { .special-handling { grid-template-columns: minmax(0, 1fr); } }

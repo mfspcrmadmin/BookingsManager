@@ -28,12 +28,23 @@ export function initializePrepaymentStatusLegend(container, paidStatuses) {
     panel.setAttribute("role", "dialog");
     panel.setAttribute("aria-labelledby", panel.id + "-title");
     panel.tabIndex = -1;
+    const header = document.createElement("header");
+    header.className = "prepayment-status-popover-header";
     const title = document.createElement("h3");
     title.id = panel.id + "-title";
-    title.textContent = "Payment status";
-    panel.appendChild(title);
+    title.textContent = "Accounting status";
+    header.appendChild(title);
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "prepayment-status-popover-close";
+    dismiss.setAttribute("aria-label", "Close accounting status guide");
+    dismiss.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg>';
+    dismiss.addEventListener("click", () => close(true));
+    header.appendChild(dismiss);
+    panel.appendChild(header);
     for (const [label, statuses] of [["Paid", paidStatuses], ["To pay", ["Pending invoice", "Pending payment record", "All other statuses"]]]) {
       const section = document.createElement("section");
+      section.className = "prepayment-status-group " + (label === "Paid" ? "is-paid" : "is-to-pay");
       const heading = document.createElement("h4");
       heading.textContent = label;
       section.appendChild(heading);
