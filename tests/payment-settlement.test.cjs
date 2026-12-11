@@ -25,7 +25,7 @@ test('running job waits and rechecks, without treating it as success', async () 
 test('CRM failure and unconfirmed success both block payment', async () => {
   for (const output of [{error:true,message:'Calculation failed'}, {error:false}, null]) {
     const h=harness(); h.deps.execute=async()=>({details:{output}});
-    await assert.rejects(h.run(), /Calculation failed|vincular correctamente|confirmar la preparaci/);
+    await assert.rejects(h.run(), /Calculation failed|could not be linked|could not be confirmed/);
   }
 });
 
@@ -55,11 +55,11 @@ test('failed queue reconciliation blocks payment even if the settlement now exis
 test('wrong booking or supplier blocks even when a lookup is present', async () => {
   const h=harness(); h.link(); const read=h.deps.read;
   h.deps.read=async module=>({...await read(module),Supplier:{id:'wrong'}});
-  await assert.rejects(h.run(), /verificar/); assert.deepEqual(h.counts(),[0,0]);
+  await assert.rejects(h.run(), /could not be verified/); assert.deepEqual(h.counts(),[0,0]);
 });
 test('unresponsive CRM times out instead of leaving the spinner indefinitely', async () => {
   const h=harness(); h.deps.timeoutMs=10; h.deps.read=()=>new Promise(()=>{});
-  await assert.rejects(h.run(), /tardando/);
+  await assert.rejects(h.run(), /taking longer/);
 });
 
 test('popup closes on success and retains safely rendered errors with no spinner', async () => {
@@ -71,13 +71,13 @@ test('popup closes on success and retains safely rendered errors with no spinner
     ctx.resolvePaymentSettlement=async (booking,supplier,services,deps)=>{deps.waiting();if(fail)throw Error('<CRM error>');return '4';};
     if(fail){
       await assert.rejects(ctx.requirePaymentSettlement('1','2',[]), error => error.code === 'PAYMENT_PREPARATION_FAILED' && error.cause.message === '<CRM error>');
-      assert.equal(dialog.isConnected,true);assert.match(nodes['[data-message]'].textContent, /El registro no ha continuado/); assert.doesNotMatch(nodes['[data-message]'].textContent, /CRM error|settlement/i);
+      assert.equal(dialog.isConnected,true);assert.match(nodes['[data-message]'].textContent, /Registration has not continued/); assert.doesNotMatch(nodes['[data-message]'].textContent, /CRM error|settlement/i);
       assert.equal(nodes['.booking-browser-sync-spinner'].hidden,true);assert.equal(nodes.button.hidden,false);
     } else {assert.equal(await ctx.requirePaymentSettlement('1','2',[]),'4');assert.equal(dialog.removed,true);}
     assert.equal(dialog.shown,true);
     const explanation = dialog.innerHTML.match(/<p data-message>([^<]+)/)[1];
     assert.doesNotMatch(explanation, /settlement/i);
-    assert.match(explanation, /unos segundos/);
+    assert.match(explanation, /a few seconds/);
     assert.match(explanation, /autom/);
   }
 });
@@ -126,7 +126,7 @@ test('post-recalculation propagation only retries reads; persistent inconsistenc
     let writes = 0;
     const save = async () => { await h.run(); writes++; };
     if (eventuallyVisible) { await save(); assert.equal(writes, 1); }
-    else { await assert.rejects(save(), /vincular correctamente/); assert.equal(writes, 0); }
+    else { await assert.rejects(save(), /could not be linked/); assert.equal(writes, 0); }
     assert.deepEqual(h.counts(), [1, 1]);
   }
 });
@@ -135,6 +135,6 @@ test('foreign or mismatched service records never trigger recalculation', async 
   for (const change of [{ id: 'wrong' }, { Booking: { id: 'wrong' } }, { Supplier: { id: 'wrong' } }]) {
     const h = harness(), read = h.deps.read;
     h.deps.read = async (...args) => ({ ...await read(...args), ...change });
-    await assert.rejects(h.run(), /verificar/); assert.deepEqual(h.counts(), [0, 0]);
+    await assert.rejects(h.run(), /could not be verified/); assert.deepEqual(h.counts(), [0, 0]);
   }
 });

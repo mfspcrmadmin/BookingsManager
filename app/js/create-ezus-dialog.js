@@ -1,7 +1,7 @@
 import { crmGetRecord, crmSearchRecord, crmUpdateRecord, crmExecuteFunction } from "./api.js";
 import { getLookupName } from "./utils.js";
 import { initializeEzusDateRange } from "./ezus-date-range.js";
-import { validateBookingDates } from "./booking-dates.js";
+import { validateBookingDates, bookingDateFromText, bookingDateToText } from "./booking-dates.js";
 
 export const EZUS_BOOKING_FIELDS = ["Deal_Name", "Account_Name", "Contact_Name", "Arrival_Date", "Departure_Date", "Travellers_Number", "referencePrefix"];
 
@@ -72,8 +72,8 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
       const id = 'ezus-' + label.toLowerCase();
       return '<div class="field booking-form-field ezus-lookup"><label for="' + id + '">' + label + ' *</label><div class="ezus-lookup-value"><input id="' + id + '" name="' + key + '" readonly placeholder="No ' + label.toLowerCase() + ' selected"><button type="button" class="ezus-lookup-toggle" data-lookup-toggle="' + key + '" aria-label="Search ' + label.toLowerCase() + '" title="Search ' + label.toLowerCase() + '" aria-expanded="false" aria-controls="' + id + '-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg></button></div><div id="' + id + '-panel" data-lookup-panel="' + key + '" class="ezus-lookup-panel" hidden><label class="ezus-lookup-search-label" for="' + id + '-search">Search ' + label.toLowerCase() + ' by name</label><div class="ezus-lookup-search"><input id="' + id + '-search" data-lookup-query="' + key + '" type="search" autocomplete="off" placeholder="At least 2 characters" aria-describedby="' + id + '-help"><button type="button" class="button tertiary compact" data-lookup-search="' + key + '" disabled>Search</button></div><small id="' + id + '-help">Select a CRM record from the results.</small><div data-results="' + key + '" class="ezus-lookup-results" aria-live="polite" hidden></div></div></div>';
     }).join('') +
-    '</div><section class="ezus-trip-section" aria-labelledby="ezus-trip-title"><div class="ezus-trip-heading"><h5 id="ezus-trip-title">Trip details</h5><span>Dates required · Up to 40 days</span></div><div class="ezus-trip-row"><label class="field booking-form-field"><span>Arrival date *</span><input name="Arrival_Date" type="date" required></label><label class="field booking-form-field"><span>Departure date *</span><input name="Departure_Date" type="date" required></label><label class="field booking-form-field"><span>Travelers number</span><input name="Travellers_Number" type="number" min="0" max="999999999" step="1"></label></div></section>' + (extraFields ? '<div class="booking-form-grid ezus-extra-fields">' + extraFields + '</div>' : '') +
-    '<p class="ezus-required-note">* Required fields</p></fieldset><div class="ezus-creation-result" data-result role="status" aria-live="polite" hidden><span class="ezus-creation-spinner" data-spinner aria-hidden="true" hidden></span><strong data-result-title></strong><p data-result-message></p></div><div class="blueprint-transition-error" role="alert" aria-atomic="true"><span class="blueprint-transition-error-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v1"/></svg></span><div class="blueprint-transition-error-content"><strong data-error-title>Could not create the project</strong><p data-error hidden></p><div class="ezus-contact-recovery" data-contact-recovery hidden><button type="button" class="button tertiary compact" data-sync-contact>Sync contact with Ezus</button><span class="ezus-creation-spinner" data-sync-spinner aria-hidden="true" hidden></span><p data-sync-status role="status" aria-live="polite" hidden></p></div></div></div></div><footer class="booking-action-dialog-footer"><button type="button" class="button tertiary compact" data-close>Cancel</button><button type="submit" class="button booking-action-button compact" disabled>Create project</button><a class="button booking-action-button compact" data-open-ezus target="_blank" rel="noopener noreferrer" hidden>Open in Ezus ↗</a></footer></form></div>';
+    '</div><section class="ezus-trip-section" aria-labelledby="ezus-trip-title"><div class="ezus-trip-heading"><h5 id="ezus-trip-title">Trip details</h5><span>Dates required · Up to 40 days</span></div><div class="ezus-trip-row"><label class="field booking-form-field"><span>Arrival date *</span><span class="ezus-date-input"><input name="Arrival_Date" type="text" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy" maxlength="10" required><button type="button" class="ezus-date-calendar" data-date-calendar="arrival" aria-label="Choose arrival date" aria-expanded="false" aria-controls="ezus-range-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18M8 15h2m4 0h2m-8 3h2"/></svg></button></span></label><label class="field booking-form-field"><span>Departure date *</span><span class="ezus-date-input"><input name="Departure_Date" type="text" inputmode="numeric" autocomplete="off" placeholder="dd/mm/yyyy" maxlength="10" required><button type="button" class="ezus-date-calendar" data-date-calendar="departure" aria-label="Choose departure date" aria-expanded="false" aria-controls="ezus-range-panel"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18M8 15h2m4 0h2m-8 3h2"/></svg></button></span></label><label class="field booking-form-field"><span>Travelers number</span><input name="Travellers_Number" type="number" min="0" max="999999999" step="1"></label></div></section>' + (extraFields ? '<div class="booking-form-grid ezus-extra-fields">' + extraFields + '</div>' : '') +
+    '<p class="ezus-required-note">* Required fields</p></fieldset><div class="ezus-creation-result" data-result role="status" aria-live="polite" hidden><span class="ezus-creation-spinner" data-spinner aria-hidden="true" hidden></span><strong data-result-title></strong><p data-result-message></p></div><div class="blueprint-transition-error" role="alert" aria-atomic="true"><span class="blueprint-transition-error-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3v1"/></svg></span><div class="blueprint-transition-error-content"><strong data-error-title>Could not create the project</strong><p id="ezus-form-error" data-error hidden></p><div class="ezus-contact-recovery" data-contact-recovery hidden><button type="button" class="button tertiary compact" data-sync-contact>Sync contact with Ezus</button><span class="ezus-creation-spinner" data-sync-spinner aria-hidden="true" hidden></span><p data-sync-status role="status" aria-live="polite" hidden></p></div></div></div></div><footer class="booking-action-dialog-footer"><button type="button" class="button tertiary compact" data-close>Cancel</button><button type="submit" class="button booking-action-button compact" disabled>Create project</button><a class="button booking-action-button compact" data-open-ezus target="_blank" rel="noopener noreferrer" hidden>Open in Ezus ↗</a></footer></form></div>';
   document.body.appendChild(dialog);
   const form = dialog.querySelector("form"), fieldset = dialog.querySelector("fieldset"), submit = dialog.querySelector('[type="submit"]'), close = dialog.querySelector("[data-close]"), error = dialog.querySelector("[data-error]");
   const refreshDateRange = initializeEzusDateRange(form);
@@ -124,31 +124,34 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
     }
   };
   const searches = { Account_Name: 0, Contact_Name: 0 };
-  const fail = message => { error.textContent = message; error.hidden = false; };
+  let errorField = "";
+  const fail = (message, field = "") => { error.textContent = message; errorField = field; error.hidden = false; };
   const fieldErrors = {};
   for (const key of EZUS_BOOKING_FIELDS) {
     const control = form.elements[key];
-    const message = document.createElement("small");
-    message.id = "ezus-error-" + key;
-    message.className = "ezus-field-error";
-    message.hidden = true;
-    control.closest(".field").appendChild(message);
-    control.setAttribute("aria-describedby", message.id);
-    fieldErrors[key] = message;
-    control.addEventListener("input", () => clearFieldError(key));
+    fieldErrors[key] = control;
+    control.addEventListener("input", () => {
+      clearFieldError(key);
+      if (["Arrival_Date", "Departure_Date"].includes(key)) {
+        // Both fields determine the range: correcting arrival can resolve an
+        // error attached to departure (including a warning from the CRM prefill).
+        for (const dateKey of ["Arrival_Date", "Departure_Date"]) clearFieldError(dateKey);
+        if (["Arrival_Date", "Departure_Date"].includes(errorField)) error.hidden = true;
+      } else if (errorField === key) error.hidden = true;
+    });
     control.addEventListener("invalid", event => {
       event.preventDefault();
       showFieldError(key, control.validationMessage);
     });
   }
   function clearFieldError(key) {
-    fieldErrors[key].hidden = true;
     form.elements[key].removeAttribute("aria-invalid");
+    form.elements[key].removeAttribute("aria-describedby");
   }
   function showFieldError(key, message) {
-    fieldErrors[key].textContent = message;
-    fieldErrors[key].hidden = false;
     form.elements[key].setAttribute("aria-invalid", "true");
+    form.elements[key].setAttribute("aria-describedby", "ezus-form-error");
+    fail(message, key);
   }
   function showResult(kind, message, booking) {
     const pending = kind === "pending";
@@ -284,11 +287,11 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
     error.hidden = true;
     recovery.hidden = true;
     if (!form.reportValidity()) {
-      try { validateBookingDates({ Arrival_Date: form.elements.Arrival_Date.value, Departure_Date: form.elements.Departure_Date.value }, 40); }
+      try { validateBookingDates({ Arrival_Date: bookingDateFromText(form.elements.Arrival_Date.value), Departure_Date: bookingDateFromText(form.elements.Departure_Date.value) }, 40); }
       catch (cause) {
         dialog.querySelector("[data-error-title]").textContent = "Complete the booking dates";
         showFieldError(cause.field, cause.message);
-        fail(cause.message);
+        fail(cause.message, cause.field);
       }
       form.querySelector(":invalid")?.focus();
       return;
@@ -298,7 +301,7 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
       const values = validateEzusBookingDetails({
         Deal_Name: form.elements.Deal_Name.value, ...selected,
         referencePrefix: form.elements.referencePrefix.value,
-        Arrival_Date: form.elements.Arrival_Date.value, Departure_Date: form.elements.Departure_Date.value,
+        Arrival_Date: bookingDateFromText(form.elements.Arrival_Date.value), Departure_Date: bookingDateFromText(form.elements.Departure_Date.value),
         Travellers_Number: form.elements.Travellers_Number.value
       });
       const extra = collectExtra(form);
@@ -325,7 +328,7 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
         dialog.setAttribute("aria-busy", "false");
         dialog.querySelector("[data-error-title]").textContent = ["Arrival_Date", "Departure_Date"].includes(cause.field) ? "Complete the booking dates" : "Review the booking details";
         showFieldError(cause.field, message);
-        fail(message);
+        fail(message, cause.field);
         form.elements[cause.field].focus();
       } else if (busy) {
         showResult("error", message);
@@ -354,7 +357,7 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
       form.elements[key].value = selected[key]?.name || "";
       form.elements[key].title = selected[key]?.name || "";
     }
-    for (const key of ["Deal_Name", "Arrival_Date", "Departure_Date", "Travellers_Number"]) form.elements[key].value = booking[key] ?? "";
+    for (const key of ["Deal_Name", "Arrival_Date", "Departure_Date", "Travellers_Number"]) form.elements[key].value = key.endsWith("_Date") ? bookingDateToText(booking[key]) : booking[key] ?? "";
     refreshDateRange();
     form.elements.referencePrefix.value = ["MFSP", "MFOF", "MFAD"].find(prefix => String(booking.MFSP_Reference || "").startsWith(prefix)) || "MFSP";
     fieldset.disabled = submit.disabled = false;
@@ -363,7 +366,7 @@ export function openCreateEzusDialog({ bookingId, isCurrent, onContinue, extraFi
     catch (cause) {
       dialog.querySelector("[data-error-title]").textContent = "Complete the booking dates";
       showFieldError(cause.field, cause.message);
-      fail(cause.message);
+      fail(cause.message, cause.field);
       firstField = cause.field;
     }
     form.elements[firstField].focus();

@@ -39,6 +39,10 @@ export function parseWorkflowRecoveryResult(value) {
 }
 
 export function workflowRecoveryMarkup({ operations = [], error = "", loading = false, busy = false, pendingAction = "", modalOpen = false, activeOperationId = "", operationErrors = {}, expandedOperationIds = [] } = {}) {
+  if (!operations.length && !error && !loading && !busy) {
+    return '<details class="workflow-recovery-empty"><summary>Pending operations <span>None</span></summary>' +
+      '<div class="workflow-recovery-heading"><p>No pending operations.</p><button class="button tertiary compact" type="button" data-recovery-action="refresh">Refresh status</button></div></details>';
+  }
   const disabled = busy || loading ? " disabled" : "";
   const suggestPreparationFirst = operations.some(op => op.kind === "project_preparation") && operations.some(op => String(op.kind).startsWith("sync_"));
   const displayedOperations = suggestPreparationFirst ? [...operations].sort((a, b) => Number(b.kind === "project_preparation") - Number(a.kind === "project_preparation")) : operations;

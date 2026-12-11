@@ -1,3 +1,5 @@
+import { bookingDateFromText, bookingDateToText, formatBookingDateEntry } from "./booking-dates.js";
+
 const DAY = 86400000;
 const parseDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? Date.parse(value + 'T00:00:00Z') : NaN;
 const iso = value => new Date(value).toISOString().slice(0, 10);
@@ -10,13 +12,25 @@ export function isEzusDepartureAllowed(start, end) {
 }
 
 export function initializeEzusDateRange(form) {
-  const arrival = form.elements.Arrival_Date, departure = form.elements.Departure_Date;
+  const dateControl = input => ({
+    get value() { return bookingDateFromText(input.value); },
+    set value(value) { input.value = bookingDateToText(value); },
+    closest: selector => input.closest(selector),
+    dispatchEvent: event => input.dispatchEvent(event)
+  });
+  const arrival = dateControl(form.elements.Arrival_Date), departure = dateControl(form.elements.Departure_Date);
   const section = arrival.closest('.ezus-trip-section');
   const host = document.createElement('div');
   host.className = 'ezus-date-range';
-  host.innerHTML = '<button type="button" class="ezus-range-toggle" aria-expanded="false">Choose travel dates <span aria-hidden="true">▾</span></button><div class="ezus-range-panel" hidden><div class="ezus-range-selection"><button type="button" data-range-mode="arrival"><span>Arrival</span><strong></strong></button><span aria-hidden="true">→</span><button type="button" data-range-mode="departure"><span>Departure</span><strong></strong></button></div><div class="ezus-range-navigation"><button type="button" data-month="-1" aria-label="Previous month">‹</button><p data-range-instruction role="status" aria-live="polite"></p><button type="button" data-month="1" aria-label="Next month">›</button></div><div class="ezus-range-months"></div><p class="ezus-range-footnote">Choose arrival, then departure · Up to 40 days including both dates</p></div>';
+  host.innerHTML = '<div id="ezus-range-panel" class="ezus-range-panel" hidden><div class="ezus-range-selection"><button type="button" data-range-mode="arrival"><span>Arrival</span><strong></strong></button><span aria-hidden="true">→</span><button type="button" data-range-mode="departure"><span>Departure</span><strong></strong></button></div><div class="ezus-range-navigation"><button type="button" data-month="-1" aria-label="Previous month">‹</button><p data-range-instruction role="status" aria-live="polite"></p><button type="button" data-month="1" aria-label="Next month">›</button></div><div class="ezus-range-months"></div><p class="ezus-range-footnote">Choose arrival, then departure · Up to 40 days including both dates</p></div>';
   section.appendChild(host);
-  const panel = host.querySelector('.ezus-range-panel'), toggle = host.querySelector('.ezus-range-toggle');
+  const panel = host.querySelector('.ezus-range-panel');
+  const triggers = [...section.querySelectorAll('[data-date-calendar]')];
+  let activeTrigger = triggers[0];
+  function close() {
+    panel.hidden = true;
+    triggers.forEach(button => button.setAttribute('aria-expanded', 'false'));
+  }
   const months = host.querySelector('.ezus-range-months');
   const now = new Date();
   const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
@@ -25,11 +39,7 @@ export function initializeEzusDateRange(form) {
   const shortDate = value => Number.isFinite(parseDay(value)) ? new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(parseDay(value)) : 'Select date';
   let mode = 'arrival', view = parseDay(today), focusDay = today;
   const monthStart = value => { const date = new Date(value); return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1); };
-  const allowed = value => mode === 'arrival' || isEzusDepartureAllowed(arrival.value, value);
-  function constraints() {
-    departure.min = arrival.value || '';
-    departure.max = Number.isFinite(parseDay(arrival.value)) ? iso(parseDay(arrival.value) + 39 * DAY) : '';
-  }
+  const allowed = value => mode === 'arrival' || !Number.isFinite(parseDay(arrival.value)) || isEzusDepartureAllowed(arrival.value, value);
   function highlight(end = departure.value) {
     for (const button of months.querySelectorAll('[data-day]')) {
       const value = button.dataset.day;
@@ -40,7 +50,6 @@ export function initializeEzusDateRange(form) {
     }
   }
   function render() {
-    constraints();
     for (const button of host.querySelectorAll('[data-range-mode]')) {
       button.setAttribute('aria-pressed', String(button.dataset.rangeMode === mode));
       button.querySelector('strong').textContent = shortDate(button.dataset.rangeMode === 'arrival' ? arrival.value : departure.value);
@@ -61,15 +70,18 @@ export function initializeEzusDateRange(form) {
     highlight();
   }
   function open(nextMode) {
-    mode = nextMode === 'departure' && Number.isFinite(parseDay(arrival.value)) ? 'departure' : 'arrival';
+    mode = nextMode === 'departure' ? 'departure' : 'arrival';
+    activeTrigger = triggers.find(button => button.dataset.dateCalendar === mode);
     focusDay = (mode === 'departure' ? departure.value || arrival.value : arrival.value) || today;
     view = monthStart(Number.isFinite(parseDay(focusDay)) ? parseDay(focusDay) : parseDay(today));
-    panel.hidden = false; toggle.setAttribute('aria-expanded', 'true'); render();
+    panel.hidden = false;
+    triggers.forEach(button => button.setAttribute('aria-expanded', String(button === activeTrigger)));
+    render();
   }
-  toggle.onclick = () => {
-    if (panel.hidden) open('arrival');
-    else { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); }
-  };
+  triggers.forEach(button => { button.onclick = () => {
+    if (!panel.hidden && activeTrigger === button) close();
+    else open(button.dataset.dateCalendar);
+  }; });
   host.querySelectorAll('[data-range-mode]').forEach(button => { button.onclick = () => open(button.dataset.rangeMode); });
   host.querySelectorAll('[data-month]').forEach(button => { button.onclick = () => {
     const date = new Date(view); view = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + Number(button.dataset.month), 1); render();
@@ -78,7 +90,10 @@ export function initializeEzusDateRange(form) {
     const button = event.target.closest('[data-day]');
     if (!button || button.disabled) return;
     const value = button.dataset.day;
-    if (mode === 'arrival') { arrival.value = value; departure.value = ''; mode = 'departure'; }
+    if (mode === 'arrival') {
+      arrival.value = value;
+      if (departure.value && !isEzusDepartureAllowed(value, departure.value)) departure.value = '';
+    }
     else departure.value = value;
     focusDay = value;
     for (const input of [arrival, departure]) {
@@ -104,11 +119,21 @@ export function initializeEzusDateRange(form) {
     render(); months.querySelector('[data-day="' + next + '"]')?.focus();
   });
   host.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
+    if (event.key === 'Escape' && !panel.hidden) { event.preventDefault(); event.stopPropagation(); close(); activeTrigger?.focus(); }
   });
-  for (const [input, target] of [[arrival, 'arrival'], [departure, 'departure']]) {
-    input.addEventListener('click', event => { event.preventDefault(); open(target); });
-    input.addEventListener('input', () => { constraints(); if (!panel.hidden) render(); });
+  for (const input of [form.elements.Arrival_Date, form.elements.Departure_Date]) {
+    input.addEventListener('input', () => {
+      const caret = input.selectionStart;
+      const digitsBefore = input.value.slice(0, caret).replace(/\D/g, '').length;
+      input.value = formatBookingDateEntry(input.value);
+      let position = 0, count = 0;
+      while (position < input.value.length && count < digitsBefore) {
+        if (/\d/.test(input.value[position])) count++;
+        position++;
+      }
+      input.setSelectionRange(position, position);
+      if (!panel.hidden) render();
+    });
   }
-  return () => { constraints(); if (!panel.hidden) render(); };
+  return () => { if (!panel.hidden) render(); };
 }

@@ -30,3 +30,13 @@ for (const method of ["crmSearchRecord", "crmSearchWord", "crmGetAllRecords", "c
     await assert.rejects(setup({ code: "NO_PERMISSION", status: "error", data: [] })[method]("Deals", "criteria"), error => error.code === "NO_PERMISSION");
   });
 }
+
+for (const method of ["crmSearchRecord", "crmGetAllRecords"]) test(method + " preserves explicit pagination on full and short final pages", async () => {
+  for (const count of [2, 20]) {
+    const response = { data: Array.from({length:count}, (_, i) => ({id:String(i)})), info:{more_records:false} };
+    const c = setup(response);
+    const result = method === "crmSearchRecord" ? await c[method]("Deals", "criteria", 1, 20, {withPageInfo:true}) : await c[method]("Deals", 1, 20, {withPageInfo:true});
+    assert.equal(result.records.length, count);
+    assert.equal(result.moreRecords, false);
+  }
+});

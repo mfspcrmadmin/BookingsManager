@@ -14,17 +14,17 @@ export async function resolvePaymentSettlement(bookingId, supplierId, services, 
     let timer;
     try {
       return await Promise.race([operation, new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error("La preparación está tardando más de lo esperado. El registro no ha continuado. Vuelve a intentarlo en unos momentos.")), Math.max(1, deadline - Date.now()));
+        timer = setTimeout(() => reject(new Error("Preparation is taking longer than expected. Registration has not continued. Please try again in a moment.")), Math.max(1, deadline - Date.now()));
       })]);
     } finally { clearTimeout(timer); }
   }
   async function inspect() {
-    if (!services.length) throw new Error("Selecciona al menos un servicio.");
+    if (!services.length) throw new Error("Select at least one service.");
     const records = [];
     for (const service of services) {
       const record = await bounded(read("Booking_Services", service.id));
       if (String(record?.id || "") !== String(service.id) || lookupId(record.Booking) !== String(bookingId) || lookupId(record.Supplier) !== String(supplierId)) {
-        throw new Error("No se pudo verificar el viaje y proveedor de los servicios. Actualiza el viaje antes de continuar.");
+        throw new Error("The booking and supplier for these services could not be verified. Refresh the booking before continuing.");
       }
       records.push(record);
     }
@@ -43,7 +43,7 @@ export async function resolvePaymentSettlement(bookingId, supplierId, services, 
     let output = response?.details?.output;
     if (typeof output === "string") { try { output = JSON.parse(output); } catch (_) { output = null; } }
     const busy = output?.error === true && /already running|Recovery blocked by recent modification|Recovery blocked by lock expiry/i.test(output.message || "");
-    if (output?.error !== false && !busy) throw new Error(output?.message || "No se pudo confirmar la preparación de los pagos del proveedor.");
+    if (output?.error !== false && !busy) throw new Error(output?.message || "Supplier payment preparation could not be confirmed.");
     // A lookup can appear before totals and queue reconciliation finish.
     // Keep the modal open until the calculation itself confirms success.
     if (busy) {
@@ -58,14 +58,14 @@ export async function resolvePaymentSettlement(bookingId, supplierId, services, 
       if (id) return id;
       if (attempt < 2) await bounded(pause(1000));
     }
-    throw new Error("No se pudo vincular correctamente los servicios con los pagos del proveedor. Contacta con Administración para poder continuar.");
+    throw new Error("The services could not be linked to the supplier payments. Contact Administration before continuing.");
   }
 }
 
 export async function requirePaymentSettlement(bookingId, supplierId, services) {
   const dialog = document.createElement("dialog");
   dialog.className = "payment-settlement-dialog";
-  dialog.innerHTML = '<h3>Preparando el registro</h3><div class="payment-settlement-progress" role="status" aria-live="polite"><span class="booking-browser-sync-spinner" aria-hidden="true"></span><p data-message>Faltaba vincular correctamente los servicios con la información de pagos del proveedor. Estamos corrigiéndolo; puede tardar unos segundos. Después continuaremos con tu registro automáticamente. No cierres esta ventana.</p></div><button type="button" class="button tertiary compact" hidden>Cerrar</button>';
+  dialog.innerHTML = '<h3>Preparing registration</h3><div class="payment-settlement-progress" role="status" aria-live="polite"><span class="booking-browser-sync-spinner" aria-hidden="true"></span><p data-message>The services need to be linked to the supplier payment information. This may take a few seconds. Registration will continue automatically once this is complete. Please keep this window open.</p></div><button type="button" class="button tertiary compact" hidden>Close</button>';
   let failed = false;
   dialog.addEventListener("cancel", event => { if (!failed) event.preventDefault(); });
   dialog.addEventListener("close", () => dialog.remove());
@@ -80,12 +80,12 @@ export async function requirePaymentSettlement(bookingId, supplierId, services) 
   } catch (error) {
     failed = true;
     show();
-    dialog.querySelector("h3").textContent = "No se pudo completar la preparación";
+    dialog.querySelector("h3").textContent = "Preparation could not be completed";
     dialog.querySelector(".booking-browser-sync-spinner").hidden = true;
     dialog.querySelector("[role=status]").setAttribute("role", "alert");
     // Keep provider diagnostics as the cause; users need the next step rather
     // than function names, job IDs or accounting terminology.
-    const notice = new Error("No hemos podido preparar los pagos del proveedor. El registro no ha continuado. Vuelve a intentarlo en unos momentos; si vuelve a ocurrir, contacta con Administración.");
+    const notice = new Error("Supplier payments could not be prepared. Registration has not continued. Please try again in a moment; if the problem persists, contact Administration.");
     notice.cause = error;
     notice.code = "PAYMENT_PREPARATION_FAILED";
     dialog.querySelector("[data-message]").textContent = simplifyErrorMessage(notice.message);

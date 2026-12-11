@@ -27,6 +27,20 @@ export function cacheBookingLookup(state, booking) {
   state.bookingIndex[String(booking.Deal_Name || "").toLowerCase()] = booking;
 }
 
+// Only publish confirmed records here; never insert a booking into an unrelated
+// search or replace another booking's row when the detail selection changes.
+export function updateBookingQueueRecord(state, booking) {
+  if (!booking?.id) return;
+  const id = String(booking.id);
+  const index = (state.bookings || []).findIndex(row => String(row.id) === id);
+  if (index !== -1) state.bookings[index] = normalizeBookingCandidate(booking);
+  state.bookingIndex ||= {};
+  for (const [key, record] of Object.entries(state.bookingIndex)) {
+    if (String(record?.id) === id) delete state.bookingIndex[key];
+  }
+  cacheBookingLookup(state, booking);
+}
+
 export function indexSteps(state, steps) {
   const index = {};
 

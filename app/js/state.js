@@ -70,6 +70,8 @@ export const state = {
   bookingBlueprint: null,
   bookingWorkspaceRequestId: 0,
   bookingWorkspaceLoadingLabel: "",
+  bookingWorkspaceLoadingContext: null,
+  bookingWorkspaceLoadingStatus: "",
   bookingBlueprintLoading: false,
   bookingBlueprintExecuting: false,
   bookingBlueprintError: "",

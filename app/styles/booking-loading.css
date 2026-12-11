@@ -1,0 +1,61 @@
+/* Loading occupies the same central column as the open booking. */
+.booking-main-shell.is-empty-workspace.is-loading-booking { max-width:none; margin-inline:0; align-content:start; background:#f6f6f3; border-radius:14px; }
+.booking-main-shell.is-loading-booking .booking-summary { margin-top:0; }
+.booking-main-shell.is-loading-booking .workspace-dashboard { min-width:0; }
+.booking-loading-preview { display:grid; gap:12px; width:100%; min-width:0; text-align:left; }
+.booking-loading-header { padding:18px 20px; border:1px solid #e4e8e3; border-radius:14px; background:#fff; }
+.booking-loading-header .workspace-section-eyebrow { color:#6b8275; font-size:11px; letter-spacing:.06em; }
+.booking-loading-header h2 { margin:6px 0 10px; font-size:22px; line-height:1.3; color:#263b32; overflow-wrap:anywhere; }
+.booking-loading-status { display:flex; align-items:center; gap:8px; margin:0 0 18px; color:#66796d; font-size:12px; }
+.booking-loading-status > span:first-child { width:7px; height:7px; flex:none; border-radius:50%; background:#91b19c; box-shadow:0 0 0 3px #f0f5f1; }
+.booking-skeleton-bar { display:block; flex:none; height:10px; max-width:100%; border-radius:5px; background:linear-gradient(100deg,#edf0ec 15%,#f6f8f5 45%,#edf0ec 75%); background-size:240% 100%; animation:booking-skeleton-shimmer 2.8s ease-in-out infinite; }
+.booking-skeleton-title { padding:10px 0 16px; }
+.booking-skeleton-title .booking-skeleton-bar { height:24px; }
+.booking-skeleton-facts,.booking-skeleton-workflow,.booking-skeleton-tabs,.booking-skeleton-toolbar,.booking-skeleton-filters,.booking-skeleton-table-heading { display:flex; align-items:center; gap:16px; }
+.booking-skeleton-facts { margin-top:12px; }
+.booking-skeleton-workflow { margin-top:20px; padding-top:16px; border-top:1px solid #edf0eb; }
+.booking-skeleton-workflow .booking-skeleton-bar { height:26px; border-radius:8px; }
+.booking-skeleton-tabs { padding:12px 4px; min-height:42px; border-bottom:1px solid #e2e7df; gap:12px; }
+.booking-skeleton-tabs .booking-skeleton-bar { height:12px; }
+.booking-skeleton-services { min-height:620px; padding:20px; border:1px solid #e4e8e3; border-radius:14px; background:white; }
+.booking-skeleton-toolbar { justify-content:space-between; margin-bottom:22px; }
+.booking-skeleton-toolbar .booking-skeleton-bar { height:20px; }
+.booking-skeleton-filters { padding-bottom:20px; }
+.booking-skeleton-filters .booking-skeleton-bar { height:30px; border-radius:8px; }
+.booking-skeleton-table-heading { padding:16px 12px; background:#f7f8f5; border-block:1px solid #edf0eb; }
+.booking-skeleton-service { display:flex; align-items:center; gap:24px; min-height:86px; padding:18px 12px; border-bottom:1px solid #edf0eb; }
+.booking-skeleton-service > div { display:grid; flex:1; gap:12px; min-width:0; }
+.booking-browser-row.active-row > td { background:#edf6ef; }
+.booking-browser-row.active-row > td:first-child { box-shadow:inset 3px 0 0 #719a7c; }
+.booking-main-shell.is-booking-revealed > .booking-active-booking-area,
+.booking-main-shell.is-booking-revealed > .booking-workspace-section,
+.booking-main-shell.is-booking-revealed > .tab-panel:not([hidden]) { animation:booking-content-reveal 180ms ease-out; }
+@keyframes booking-skeleton-shimmer { from { background-position:100% 0; } to { background-position:-100% 0; } }
+@keyframes booking-content-reveal { from { opacity:.35; } to { opacity:1; } }
+@media(min-width:768px) {
+  .booking-main-shell.is-empty-workspace.is-loading-booking { height:calc(100vh - 24px); min-height:0; overflow:auto; }
+}
+@media(max-width:640px) {
+  .booking-loading-header,.booking-skeleton-services { padding:16px; }
+  .booking-loading-header h2 { font-size:20px; }
+  .booking-skeleton-tabs { gap:8px; }
+  .booking-skeleton-service { gap:12px; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .booking-skeleton-bar,
+  .booking-main-shell.is-booking-revealed > .booking-active-booking-area,
+  .booking-main-shell.is-booking-revealed > .booking-workspace-section,
+  .booking-main-shell.is-booking-revealed > .tab-panel:not([hidden]) { animation:none; }
+}
+
+/* Reserve the final layout while the booking is being read. */
+.booking-main-shell.is-loading-booking { width: 100%; max-width: none; margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.booking-main-shell.is-loading-booking > .booking-workspace-section,
+.booking-main-shell.is-loading-booking > .tab-panel { display: none; }
+.booking-main-shell.is-loading-booking .booking-rail > :not(.booking-rail-toggle):not([data-rail-loading]) { display: none; }
+.booking-main-shell:not(.is-loading-booking) [data-rail-loading] { display: none; }
+.booking-loading-rail { display: grid; gap: 12px; }
+.booking-loading-rail-card { display: grid; gap: 16px; padding: 14px; border: 1px solid #e4e8e3; border-radius: 12px; background: white; }
+.booking-loading-rail-card strong { color: #34443b; font-size: 13px; }
+.booking-loading-rail-card > div { display: grid; gap: 10px; padding-block: 9px; border-top: 1px solid #eef2ef; }
+.booking-loading-rail-card .booking-skeleton-bar { height: 11px; }

@@ -33,11 +33,12 @@ export function queueTaskSummary(tasks) {
   const open = visibleBookingTasks(tasks, "open");
   const now = new Date();
   const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
-  if (!open.length) return '<span class="queue-task-count">0 open</span>';
+  if (!open.length) return '<span class="queue-task-count">No pending tasks</span>';
   const row = task => {
-    const label = taskDateLabel(task.Due_Date);
+    const due = task.Due_Date ? new Date(String(task.Due_Date).slice(0, 10) + 'T00:00:00Z') : null;
+    const label = due && !Number.isNaN(due.getTime()) ? new Intl.DateTimeFormat('en-GB', {day:'numeric', month:'short', timeZone:'UTC'}).format(due) : '';
     const tone = !label ? ' task-date-tag--muted' : task.Due_Date < today ? ' task-date-tag--overdue' : '';
-    return '<span class="queue-task-row"><span class="task-date-tag' + tone + '" title="' + escapeHtml(task.Due_Date || 'No due date') + '">' + escapeHtml(label || 'No date') + '</span><span class="queue-task-name" title="' + escapeHtml(task.Subject || 'Untitled task') + '">' + escapeHtml(task.Subject || 'Untitled task') + '</span></span>';
+    return '<span class="queue-task-row"><span class="task-date-tag' + tone + '" title="' + escapeHtml(task.Due_Date || 'No date') + '">' + escapeHtml(label || 'No date') + '</span><span class="queue-task-name" title="' + escapeHtml(task.Subject || 'Untitled task') + '">' + escapeHtml(task.Subject || 'Untitled task') + '</span></span>';
   };
   return '<span class="queue-task-list">' + open.slice(0, 2).map(row).join('') + '</span>' +
     (open.length > 2 ? '<button type="button" class="queue-tasks-more" aria-expanded="false" aria-label="Show ' + (open.length - 2) + ' more open tasks">+' + (open.length - 2) + '</button><template data-queue-tasks-preview><span class="queue-task-list">' + open.slice(2).map(row).join('') + '</span></template>' : '');
@@ -104,7 +105,11 @@ export function observeQueueTaskCells(body, state, load = loadQueueTasks) {
       if (!cell.isConnected) return;
       state.queueTaskCounts ||= {};
       state.queueTaskCounts[id] = tasks.filter(task => task.Status !== "Completed").length;
-      cell.innerHTML = queueTaskSummary(tasks);
+      const count = visibleBookingTasks(tasks, "open").length;
+      if (cell.hasAttribute("data-queue-task-compact")) {
+        cell.textContent = count ? count + (count === 1 ? " pending task" : " pending tasks") : "";
+        cell.classList.toggle("has-pending-tasks", count > 0);
+      } else cell.innerHTML = count ? '<strong class="queue-open-task-count">' + count + ' pending</strong>' + queueTaskSummary(tasks) : '<span class="queue-task-empty" aria-label="No pending tasks"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.25"/><path d="m6.5 10 2.25 2.25 4.75-4.75"/></svg><span>No pending tasks</span></span>';
       cleanups.push(bindQueueTaskPreview(cell));
     }).catch(() => {
       if (cell.isConnected) { cell.textContent = "Tasks unavailable"; if (state.queueTaskCounts) delete state.queueTaskCounts[id]; }
@@ -112,7 +117,7 @@ export function observeQueueTaskCells(body, state, load = loadQueueTasks) {
   }
   if (typeof IntersectionObserver === "undefined") { cells.forEach(show); return; }
   const rows = new Map();
-  cells.forEach(cell => rows.set(cell.closest("tr"), cell));
+  cells.forEach(cell => rows.set(cell.closest("tr, [data-browser-booking-id]"), cell));
   const observer = new IntersectionObserver(entries => entries.forEach(entry => {
     if (entry.isIntersecting) { observer.unobserve(entry.target); show(rows.get(entry.target)); }
   }), { root: body.closest(".booking-browser-results-scroll"), rootMargin: "100px" });

@@ -19,8 +19,8 @@ function setup(stored = {}) {
 test("queue restores distinct compact and wide defaults", () => {
   const context = setup();
   const pref = context.getQueueTablePreferences({ currentUserId: "one" });
-  assert.equal(context.getQueueVisibleColumns(pref, false).map(column => column.key).join(","), "booking,tasks,mfsp,arrival,stage");
-  assert.equal(context.getQueueVisibleColumns(pref, true).length, 12);
+  assert.equal(context.getQueueVisibleColumns(pref, false).map(column => column.key).join(","), "booking,tasks,arrival,stage");
+  assert.equal(context.getQueueVisibleColumns(pref, true).length, 7);
 });
 
 test("stored queue columns discard unknown and duplicate keys and retain at least one visible column", () => {
@@ -28,7 +28,7 @@ test("stored queue columns discard unknown and duplicate keys and retain at leas
   const columns = context.sanitizeQueueColumns([
     { key: "stage", visible: true }, { key: "stage", visible: false }, null, { key: "unknown", visible: true }
   ], false);
-  assert.equal(columns.length, 14);
+  assert.equal(columns.length, 12);
   assert.equal(columns[0].key, "stage");
   assert.equal(columns[0].visible, true);
   const hidden = context.sanitizeQueueColumns(columns.map(column => ({ key: column.key, visible: false })), false);
@@ -53,43 +53,25 @@ test("queue preferences and width storage are isolated per user and text size is
 test("malformed queue storage falls back to usable defaults", () => {
   const context = setup({ "bookingsManager.bookingQueue.id:one": "invalid JSON" });
   const pref = context.getQueueTablePreferences({ currentUserId: "one" });
-  assert.equal(pref.textSize, 12);
-  assert.equal(context.getQueueVisibleColumns(pref, false).length, 5);
+  assert.equal(pref.textSize, 13);
+  assert.equal(context.getQueueVisibleColumns(pref, false).length, 4);
   assert.equal(context.getQueueTablePreferences({}).resizer.key, "");
 });
 
-for (const [profile, editable, hidden] of [
-  ["Sales Standard", "salesTags", "reservationsTags"],
-  ["Reservations Standard", "reservationsTags", "salesTags"],
-  ["Sales-Res Standard", "reservationsTags", "salesTags"]
-]) test(profile + " sees its editable tags and tasks in both queue layouts, including old preferences", () => {
+for (const profile of ["Sales Standard", "Reservations Standard", "Sales-Res Standard", "Administrator"]) test(profile + " starts with operational columns and leaves optional tags available", () => {
   const context = setup();
-  for (const wide of [false, true]) {
-    for (const stored of [null, [{ key: "booking", visible: true }, { key: "stage", visible: true }]]) {
-      const columns = context.sanitizeQueueColumns(stored, wide, profile);
-      assert.equal(columns.findIndex(column => column.key === "tasks") + 1, columns.findIndex(column => column.key === "salesTags"));
-      assert.equal(columns.filter(column => column.visible && column.key !== "tasks")[1].key, editable);
-      assert.equal(columns.find(column => column.key === hidden).visible, false);
-      const custom = columns.map(column => ({ ...column, visible: true }));
-      assert.equal(context.sanitizeQueueColumns(custom, wide, profile).find(column => column.key === hidden).visible, true);
-    }
+  const pref = context.getQueueTablePreferences({currentUserId:'one', currentUserRelationshipProfile:profile});
+  assert.equal(context.getQueueVisibleColumns(pref, true).map(c => c.key).join(','), 'booking,tasks,arrival,stage,travelers,agency,sync');
+  for (const key of ['contact','sales','salesTags','reservationsTags','desk']) {
+    assert.equal(pref.wide.find(c => c.key === key).visible, false);
+    const stored = context.sanitizeQueueColumns([{key, visible:true}], true, profile);
+    assert.equal(stored.find(c => c.key === key).visible, true, 'Explicit optional column preference is retained');
   }
 });
-
-test("Administrator sees both tag columns by default in both layouts", () => {
+test("late profile hydration keeps the compact operational defaults", () => {
   const context = setup();
-  const pref = context.getQueueTablePreferences({ currentUserId: "admin", currentUserRelationshipProfile: "Administrator" });
-  for (const wide of [false, true]) {
-    assert.equal(context.getQueueVisibleColumns(pref, wide).slice(0, 4).map(column => column.key).join(","), "booking,tasks,salesTags,reservationsTags");
-  }
-});
-
-test("late profile hydration recalculates queue defaults", () => {
-  const context = setup();
-  const pending = context.getQueueTablePreferences({ currentUserId: "one" });
-  const loaded = context.getQueueTablePreferences({ currentUserId: "one", currentUserRelationshipProfile: "Sales Standard" });
-  assert.notEqual(pending, loaded);
-  assert.equal(context.getQueueVisibleColumns(loaded, false)[2].key, "salesTags");
+  const loaded = context.getQueueTablePreferences({currentUserId:'one', currentUserRelationshipProfile:'Sales Standard'});
+  assert.equal(context.getQueueVisibleColumns(loaded, false).map(c => c.key).join(','), 'booking,tasks,arrival,stage');
 });
 
 for (const wide of [false, true]) test("column edits survive layout changes and reloads from " + (wide ? "expanded" : "compact") + " queue", () => {
@@ -100,7 +82,7 @@ for (const wide of [false, true]) test("column edits survive layout changes and 
   const list = {};
   const buttons = {};
   const dialog = {
-    setAttribute() {}, addEventListener() {}, showModal() {},
+    setAttribute() {}, addEventListener() {}, showModal() {}, appendChild() {},
     querySelector: selector => selector === ".columns-list" ? list : (buttons[selector] ||= {})
   };
   context.document = { getElementById: () => null, createElement: () => dialog, body: { appendChild() {} } };

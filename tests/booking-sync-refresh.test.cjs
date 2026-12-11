@@ -21,6 +21,7 @@ function setup() {
     extractFunctionPayload: value => value, getFunctionPayloadErrorDetails: value => value?.error || null,
     buildFunctionPayloadError: message => new Error(message),
     cacheBookingLookup: (state, record) => { state.bookingIndex[record.id] = record; },
+    updateBookingQueueRecord: require('./helpers/booking-queue-record.cjs'),
     loadBookingWorkspace: async (id, options) => { loads.push({ id, options }); state.selectedBooking = { ...booking, Deal_Name: 'Updated' }; state.services = [{ id: 'new-service' }]; if (options.refreshTravelers) await context.ensureBookingTravelersLoaded(true); },
     ensureBookingTravelersLoaded: async force => { travelerLoads.push(force); state.travelers = [{ id: 'new-pax' }]; },
     renderBookingWorkspace() {}, renderBookingSummary() {},

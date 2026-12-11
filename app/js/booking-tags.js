@@ -81,7 +81,7 @@ export function renderBookingTags(booking, compact, field) {
       tags.map(chip).join("") + (editable ? '<button type="button" class="booking-tags-trigger booking-tags-add" data-booking-tags="' + escapeHtml(booking.id) + '" data-tag-field="' + field + '" aria-label="Add or edit ' + label + '">' + (invalid ? 'Tags !' : '+ Tags') + '</button>' : '<span class="booking-tags-readonly">' + (invalid ? 'Tags !' : tags.length ? 'Read only' : 'No tags — Read only') + '</span>') + '</span>';
   }
   return '<span class="booking-tags-slot" data-booking-tags-slot="' + escapeHtml(booking.id) + '" data-tag-field="' + field + '" data-tags-compact="' + Boolean(compact) + '">' +
-    '<' + (editable ? 'button type="button" data-booking-tags="' + escapeHtml(booking.id) + '" data-tag-field="' + field + '"' : 'span') + ' class="booking-tags-trigger" title="' + label + (editable ? ' - Edit' : ' - Read only') + '">' +
+    '<' + (editable ? 'button type="button" data-booking-tags="' + escapeHtml(booking.id) + '" data-tag-field="' + field + '"' : 'span') + ' class="booking-tags-trigger" title="' + label + (editable ? " - Edit" : " - Read only") + '">' +
     tags.map(chip).join("") + '<span class="booking-tags-add">' + (invalid ? "Tags !" : editable ? "+ Tags" : tags.length ? "Read only" : "No tags - Read only") + '</span></' + (editable ? 'button' : 'span') + '>' +
     (compact ? '<button class="booking-tags-more" type="button" data-booking-tags-more hidden aria-label="Show all tags">+0</button>' : '') + '</span>';
 }

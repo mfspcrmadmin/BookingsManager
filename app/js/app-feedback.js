@@ -82,18 +82,18 @@ function renderEditingRecovery(dialog, kind, message) {
     dialog.querySelector("p").textContent = resumable
       ? (recovery.holder ? recovery.holder + ' is editing this record. ' : '') + 'Your entered changes are kept. Reconnect editing here when available, or continue on other records.'
       : recovery.lost
-      ? "Tu sesión de edición se ha interrumpido. Copia tu texto antes de cerrar y volver a abrir el formulario."
-      : recovery.holder ? recovery.holder + " tiene este registro abierto. Pídele que cierre el editor o cierra tu otra ventana."
-        : "Este registro está abierto en otra sesión. Cierra el otro editor para poder continuar.";
+      ? "Your editing session was interrupted. Copy your text before closing and reopening the form."
+      : recovery.holder ? recovery.holder + " has this record open. Ask them to close the editor, or close your other window."
+        : "This record is open in another session. Close the other editor to continue.";
   };
   describe();
-  status.textContent = resumable ? 'Reconnect to restore this editor without closing it.' : "Comprobaremos automáticamente si ya está disponible.";
+  status.textContent = resumable ? 'Reconnect to restore this editor without closing it.' : "We will automatically check when it becomes available.";
   fallback.hidden = true;
   fallback.value = "";
   copy.hidden = !recovery.lost || !recovery.root;
   copy.disabled = false;
   check.disabled = false;
-  check.textContent = resumable ? 'Reconnect editing' : "Comprobar de nuevo";
+  check.textContent = resumable ? 'Reconnect editing' : "Check again";
   const poll = () => {
     if (current() && !recovery.available) recoveryTimer = globalThis.setTimeout?.(() => {
       if (document.hidden) poll();
@@ -106,8 +106,8 @@ function renderEditingRecovery(dialog, kind, message) {
     recovery.busy = true;
     check.disabled = true;
     check.setAttribute("aria-busy", "true");
-    check.textContent = "Comprobando…";
-    status.textContent = "Comprobando si puedes volver a abrir el registro…";
+    check.textContent = "Checking...";
+    status.textContent = "Checking whether you can reopen the record...";
     try {
       const result = resumable ? await recovery.resumeEditing() : await recovery.checkAvailability();
       if (!current()) return;
@@ -116,15 +116,15 @@ function renderEditingRecovery(dialog, kind, message) {
         status.textContent = result.resumed === true
           ? 'Editing reconnected. Close this notice and continue in the same editor. Your text has been kept; saving checks the latest CRM data.'
           : recovery.lost
-          ? "Ya está disponible. Copia tu texto, cierra y vuelve a abrir el formulario para revisar los datos actuales."
-          : "Ya está disponible. Cierra este aviso y vuelve a abrir el registro para editarlo.";
+          ? "It is now available. Copy your text, then close and reopen the form to review the latest data."
+          : "It is now available. Close this notice and reopen the record to edit it.";
       } else {
         recovery.holder = result.holder || recovery.holder;
         describe();
-        status.textContent = "Sigue abierto en otra sesión. Volveremos a comprobarlo automáticamente.";
+        status.textContent = "It is still open in another session. We will check again automatically.";
       }
     } catch (_) {
-      if (current()) status.textContent = resumable ? 'Could not reconnect yet. Your text is kept. Check your connection and try Reconnect editing again.' : "No se pudo comprobar. Revisa tu conexión y pulsa «Comprobar de nuevo».";
+      if (current()) status.textContent = resumable ? 'Could not reconnect yet. Your text is kept. Check your connection and try Reconnect editing again.' : "Could not check availability. Check your connection and click Check again.";
       // Network errors require a deliberate retry; do not loop on failures.
       return;
     } finally {
@@ -132,7 +132,7 @@ function renderEditingRecovery(dialog, kind, message) {
       if (current()) {
         check.disabled = recovery.available;
         check.setAttribute("aria-busy", "false");
-        check.textContent = resumable ? recovery.available ? 'Editing reconnected' : 'Reconnect editing' : recovery.available ? "Disponible para reabrir" : "Comprobar de nuevo";
+        check.textContent = resumable ? recovery.available ? 'Editing reconnected' : 'Reconnect editing' : recovery.available ? "Ready to reopen" : "Check again";
       }
     }
     poll();
@@ -141,19 +141,19 @@ function renderEditingRecovery(dialog, kind, message) {
   copy.onclick = async () => {
     if (!current()) return;
     const text = collectEditorText(recovery.root);
-    if (!text) { status.textContent = "No hay texto para copiar en este formulario."; return; }
+    if (!text) { status.textContent = "There is no text to copy in this form."; return; }
     copy.disabled = true;
     try {
       if (!globalThis.navigator?.clipboard?.writeText) throw new Error("Clipboard unavailable");
       await globalThis.navigator.clipboard.writeText(text);
-      if (current()) status.textContent = "Texto copiado. Guárdalo antes de cerrar el formulario.";
+      if (current()) status.textContent = "Text copied. Save it before closing the form.";
     } catch (_) {
       if (current()) {
         fallback.value = text;
         fallback.hidden = false;
         fallback.focus();
         fallback.select();
-        status.textContent = "Copia el texto seleccionado antes de cerrar el formulario.";
+        status.textContent = "Copy the selected text before closing the form.";
       }
     } finally { if (current()) copy.disabled = false; }
   };
@@ -277,11 +277,11 @@ export function showFeedback(message, kind = "info", options = {}) {
       '<img class="sync-progress-gif" data-feedback-sync-gif width="112" height="63" alt="" aria-hidden="true" hidden>' +
       '<h3 id="app-feedback-title"></h3><p id="app-feedback-message" aria-live="polite"></p>' +
       '<div data-feedback-progress hidden></div>' +
-      '<section data-editing-recovery class="editing-recovery" aria-label="Recuperar edición" hidden>' +
+      '<section data-editing-recovery class="editing-recovery" aria-label="Recover editing" hidden>' +
       '<p data-editing-status role="status" aria-live="polite"></p><div class="editing-recovery-actions">' +
-      '<button type="button" class="button secondary compact" data-editing-check>Comprobar de nuevo</button>' +
-      '<button type="button" class="button tertiary compact" data-editing-copy hidden>Copiar mi texto</button></div>' +
-      '<textarea data-editing-text aria-label="Texto para copiar" readonly rows="5" hidden></textarea></section>' +
+      '<button type="button" class="button secondary compact" data-editing-check>Check again</button>' +
+      '<button type="button" class="button tertiary compact" data-editing-copy hidden>Copy my text</button></div>' +
+      '<textarea data-editing-text aria-label="Text to copy" readonly rows="5" hidden></textarea></section>' +
       '<button type="button" class="button tertiary compact" data-feedback-close>Close</button>';
     dialog.querySelector("[data-feedback-close]").onclick = () => { editingRecovery = undefined; dialog.close(); };
     dialog.addEventListener("cancel", event => { if (dialog.dataset.kind === "loading") event.preventDefault(); });

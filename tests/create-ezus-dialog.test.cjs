@@ -206,8 +206,8 @@ test("dialog prefills CRM values and Close performs no save or transition", asyn
   assert.equal(fields.Deal_Name.value, values.Deal_Name);
   assert.equal(fields.Account_Name.value, "Client A");
   assert.equal(fields.Contact_Name.value, "Ana");
-  assert.equal(fields.Arrival_Date.value, values.Arrival_Date);
-  assert.equal(fields.Departure_Date.value, values.Departure_Date);
+  assert.equal(fields.Arrival_Date.value, "12/07/2026");
+  assert.equal(fields.Departure_Date.value, "20/07/2026");
   assert.equal(fields.Travellers_Number.value, values.Travellers_Number);
   assert.equal(controls['[type="submit"]'].disabled, false);
   assert.match(dialog.innerHTML, />Cancel<\/button>/);
@@ -544,4 +544,18 @@ test("contact recovery replaces old error and requires CRM readback", async () =
     assert.equal(f.controls['[type="submit"]'].hidden, true);
     assert.equal(f.controls['[data-close]'].disabled, false);
   }
+});
+
+
+test("April 9-12 2027 is four days and compact text preserves day/month order", async () => {
+  const { context, calls } = setup();
+  assert.equal(context.formatBookingDateEntry('09042027'), '09/04/2027');
+  assert.equal(context.formatBookingDateEntry('12042027'), '12/04/2027');
+  const Arrival_Date = context.bookingDateFromText('09/04/2027');
+  const Departure_Date = context.bookingDateFromText('12042027');
+  await context.saveEzusBookingDetails('booking', { ...values, Arrival_Date, Departure_Date }, () => {});
+  const payload = calls.find(call => call[0] === 'update')[2];
+  assert.equal(payload.Arrival_Date, '2027-04-09');
+  assert.equal(payload.Departure_Date, '2027-04-12');
+  assert.throws(() => context.validateBookingDates({Arrival_Date:context.bookingDateFromText('31042027'), Departure_Date}), /valid arrival/);
 });

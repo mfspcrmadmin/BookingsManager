@@ -100,7 +100,8 @@ export async function crmGetAllRecords(entity, page, perPage, options) {
 
   const response = await ZOHO.CRM.API.getAllRecords(request);
 
-  return readCrmRecords(response);
+  const records = readCrmRecords(response);
+  return settings.withPageInfo ? { records, moreRecords: readCrmMoreRecords(response) } : records;
 }
 
 export async function crmGetAllUsers(type, page, perPage) {
@@ -174,7 +175,7 @@ export async function crmGetRelatedRecords(entity, recordId, relatedList, option
   return readCrmRecords(response);
 }
 
-export async function crmSearchRecord(entity, criteria, page, perPage) {
+export async function crmSearchRecord(entity, criteria, page, perPage, options) {
   const request = ZOHO.CRM.API.searchRecord({
     Entity: entity,
     Type: "criteria",
@@ -184,7 +185,8 @@ export async function crmSearchRecord(entity, criteria, page, perPage) {
   }, page || 1, perPage || 200);
   const response = entity === 'Booking_Services' ? await boundedCrmRequest(request) : await request;
 
-  return readCrmRecords(response);
+  const records = readCrmRecords(response);
+  return options?.withPageInfo ? { records, moreRecords: readCrmMoreRecords(response) } : records;
 }
 
 export async function crmSearchWord(entity, word) {
@@ -478,6 +480,17 @@ export async function crmExecuteFunction(functionName, args, options = {}) {
   const bookingFunctions = ["createprojectinezuswithprefix", "createprojectinezus_1", "syncprojectfromezus", "sync_runprojectfromezus", "sendfullbookingtoaxus"];
   if (bookingFunctions.includes(functionName) && args?.bookingId) return recordEditLocks.write("Deals", String(args.bookingId), execute);
   return execute();
+}
+
+function readCrmMoreRecords(response) {
+  let value = response;
+  for (let depth = 0; depth < 8; depth++) {
+    if (typeof value === "string") { try { value = JSON.parse(value); } catch (_) { return null; } }
+    if (!value || typeof value !== "object") return null;
+    if (typeof value.info?.more_records === "boolean") return value.info.more_records;
+    value = value.responseJSON ?? value.responseText ?? value.response ?? value.body;
+  }
+  return null;
 }
 
 function readCrmRecords(response) {

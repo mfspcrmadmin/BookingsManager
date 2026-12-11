@@ -77,7 +77,8 @@ test('actual queue renderer displays a failed search without stale counts or an 
   const elements = Object.fromEntries(names.map(name => [name, node()]));
   const state = { initialized: true, bookings: [{ id: 'stale' }], bookingBrowserError: 'Permission denied', bookingBrowserPendingStages: [], bookingBrowserStages: [] };
   const context = vm.createContext({
-    observeQueueDeskCells() {}, observeQueueTaskCells() {}, buildBookingBrowserOwnerOptions: () => [], buildBookingBrowserStageOptions: () => [],
+    QUEUE_ROLE_LABELS: {}, observeQueueDeskCells() {}, observeQueueTaskCells() {}, buildBookingBrowserOwnerOptions: () => [], buildBookingBrowserStageOptions: () => [],
+    configureUserPreferences() {},
     sortTableRows: rows => rows, filterBookingsForBrowser: rows => rows, getQueueTablePreferences: () => ({}), getQueueVisibleColumns: () => [],
     applyBookingBrowserLayoutState() {}, queueColumnButton: () => '', configureQueueTable() {}, bindTableSort() {},
     buildBookingBrowserSearchByOptions: () => '', buildBookingBrowserOwnerOptionMarkup: () => '', escapeHtml: String

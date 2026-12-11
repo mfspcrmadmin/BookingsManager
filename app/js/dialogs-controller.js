@@ -1,3 +1,4 @@
+import { mountReportCc } from "./report-cc.js";
 import { requirePaymentSettlement } from "./payment-settlement.js";
 import { syncServiceStatusDropdown } from "./service-status-dropdown.js";
 import { pendingCardPurchaseCreation, completeCardPurchaseCreation, finishCardPurchaseCreation, cardPurchaseCreationDisposition, discardUnsentCardPurchaseCreation, cardPurchaseCreationSummary } from "./card-purchase-creation.js";
@@ -174,6 +175,7 @@ function openCancellationDialog() {
     '</div><aside class="cancellation-policy"><strong>MADE FOR SPAIN and PORTUGAL CANCELLATION POLICY</strong><p>40+ days: 20% of trip cost (less hotels) plus non-refundable expenses.<br>39–25 days: 50%. · 24–15 days: 75%. · Less than 15 days: 100%.</p><p>Accommodation and airline tickets are subject to suppliers’ refund policies.</p></aside><div class="booking-action-dialog-footer booking-action-dialog-footer--split"><div class="booking-action-dialog-footer-actions"><button class="button tertiary compact" type="button" data-back>Back</button><button class="button tertiary compact" type="button" data-close>Cancel</button></div><button class="button booking-action-button compact" type="submit">Submit</button></div></form></div>'
   ].join("");
   document.body.appendChild(dialog);
+  if (dialog.matches(".cancellation-dialog, .change-request-dialog")) mountReportCc(dialog);
   dialog.querySelector("[data-close]").onclick = function () { dialog.remove(); };
   dialog.querySelector("[data-back]").onclick = function () { dialog.remove(); onOpenBookingReportDialog(); };
   dialog.querySelector(".booking-action-dialog-backdrop").onclick = function () { dialog.remove(); };
@@ -226,6 +228,7 @@ function openChangeRequestDialog() {
     '</div><div class="booking-action-dialog-footer booking-action-dialog-footer--split"><div class="booking-action-dialog-footer-actions"><button class="button tertiary compact" type="button" data-back>Back</button><button class="button tertiary compact" type="button" data-close>Cancel</button></div><button class="button booking-action-button compact" type="submit">Submit</button></div></form></div>'
   ].join("");
   document.body.appendChild(dialog);
+  if (dialog.matches(".cancellation-dialog, .change-request-dialog")) mountReportCc(dialog);
   dialog.querySelector("[data-close]").addEventListener("click", function () { dialog.remove(); });
   dialog.querySelector("[data-back]").addEventListener("click", function () { dialog.remove(); onOpenBookingReportDialog(); });
   dialog.querySelector(".booking-action-dialog-backdrop").addEventListener("click", function () { dialog.remove(); });

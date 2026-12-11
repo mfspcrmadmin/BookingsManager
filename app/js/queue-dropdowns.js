@@ -45,7 +45,7 @@ export function initQueueDropdowns(root = document) {
     trigger.setAttribute("aria-expanded", "false");
   };
   for (const [id, label, searchable] of [
-    ["booking-browser-search-by", "Search by", false],
+    ["booking-browser-search-by", "Filter by", false],
     ["booking-browser-owner", "Owner", true]
   ]) {
     const select = panel.querySelector("#" + id);
@@ -113,7 +113,7 @@ export function initQueueDropdowns(root = document) {
       for (const child of select.children) {
         const grouped = child.tagName === "OPTGROUP";
         const options = (grouped ? Array.from(child.children) : [child]).filter(option =>
-          !option.disabled && !child.disabled && (!searchable || option.value) && normalize(option.textContent).includes(query));
+          !option.disabled && !child.disabled && normalize(option.textContent).includes(query));
         if (!options.length) continue;
         let container = list;
         if (grouped) {
@@ -158,7 +158,7 @@ export function initQueueDropdowns(root = document) {
     };
     const sync = () => {
       trigger.disabled = select.disabled;
-      trigger.textContent = select.selectedOptions[0]?.textContent || "Select owner";
+      trigger.textContent = select.selectedOptions[0]?.textContent || "All users";
       trigger.title = trigger.textContent;
       trigger.setAttribute("aria-label", (select.closest("label")?.querySelector("span")?.textContent || label) + ": " + trigger.textContent);
       if (trigger.disabled && control.opened) control.close(false);
@@ -228,8 +228,8 @@ export function initQueueDropdowns(root = document) {
         all.checked = inputs.length > 0 && count === inputs.length;
         all.nextElementSibling.textContent = all.checked ? "Deselect all" : "Select all";
       }
-      if (inputs.length) trigger.textContent = !count ? "No stages selected" : count === inputs.length ? "All stages" :
-        count === 1 ? inputs.find(input => input.checked).value : count + " stages selected";
+      if (inputs.length) trigger.textContent = !count ? "Select stages" : count === inputs.length ? "All stages" :
+        count === 1 ? inputs.find(input => input.checked).nextElementSibling.textContent : count + " stages selected";
       if (menu.hidden || trigger.disabled) {
         if (control.opened) hide(control, false);
         return;

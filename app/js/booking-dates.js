@@ -1,3 +1,20 @@
+// Text entry is always day/month/year, independent of browser locale.
+export function bookingDateFromText(value) {
+  const text = String(value || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const match = /^(\d{2})\/?(\d{2})\/?(\d{4})$/.exec(text);
+  return match ? match[3] + '-' + match[2] + '-' + match[1] : text;
+}
+
+export function bookingDateToText(value) {
+  return String(value || '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1');
+}
+
+export function formatBookingDateEntry(value) {
+  const digits = String(value || '').replace(/\D/g, '').slice(0, 8);
+  return digits.slice(0, 2) + (digits.length > 2 ? '/' + digits.slice(2, 4) : '') + (digits.length > 4 ? '/' + digits.slice(4) : '');
+}
+
 export function validateBookingDates(values, maxDays) {
   const invalid = (field, message) => Object.assign(new Error(message), {
     field, stage: "validate_dates", code: "BOOKING_DATES_REQUIRED", requires_input: true

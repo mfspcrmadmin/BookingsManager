@@ -2,8 +2,8 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { translate, runtime } = require('./sync-checked-writers.contract.cjs');
-function fixture(source, {transition='assign_reservation',reply={error:false,success:true,completed:true,booking_id:'10',operation_id:'90'},legacy=false,completed=false}={}) {
- const ctx=vm.createContext({inputReply:reply,inputLegacy:legacy,inputCompleted:completed,inputTransition:transition});
+function fixture(source, {transition='assign_reservation',reply={error:false,success:true,completed:true,booking_id:'10',operation_id:'90'},legacy=false,completed=false,notice={success:true,communication_id:'700'}}={}) {
+ const ctx=vm.createContext({inputReply:reply,inputLegacy:legacy,inputCompleted:completed,inputTransition:transition,inputNotice:notice});
  vm.runInContext(runtime,ctx);
  vm.runInContext(`
  var calls=[],completedPhases={},failures=[],directCalls=0,legacyCalls=0;
@@ -20,7 +20,7 @@ function fixture(source, {transition='assign_reservation',reply={error:false,suc
  standalone.sync_simpleimport=(id,args)=>{directCalls++;calls.push(['simple',JSON.parse(args.toString())]);if(inputReply==='throw')throw Error('lost');return JSON.stringify(inputReply);};
  standalone.wmc_syncprojectfromezus=()=>{legacyCalls++;calls.push(['legacy']);return JSON.stringify({error:false,completed:true,operation_id:'80'});};
  standalone.notif_sendReservationAssignment=()=>{calls.push(['notify']);return JSON.stringify({error:false});};
- standalone.notif_sendLoggedTemplate=()=>{calls.push(['notify']);return JSON.stringify({success:true,communication_id:'700'});};
+ standalone.notif_sendLoggedTemplate=(...args)=>{calls.push(['notify',...args.map(String)]);if(inputNotice==='throw')throw Error('lost email response');return JSON.stringify(inputNotice);};
  standalone.email_getTeamEmails=()=>[];
  `,ctx);
  vm.runInContext(translate(source),ctx);
@@ -38,6 +38,23 @@ function runContract(source) {
  const phases=fixture(source);for(let n=0;n<5;n++)phases.run('20',true);assert.equal(phases.ctx.directCalls,1);assert.equal(phases.calls().filter(c=>c[0]==='notify').length,1);passed++;
  const done=fixture(source,{completed:true});done.run('20');assert.equal(done.ctx.directCalls,0);assert.equal(done.calls().filter(c=>c[0]==='notify').length,0);passed++;
  for(const id of ['', '20']){const old=fixture(source,{legacy:true});old.run(id);assert.equal(old.ctx.directCalls,0);assert.equal(old.ctx.legacyCalls,1);passed++;}
+ for(const transition of ['booking_won','auto_assign_booking_won']){
+  const f=fixture(source,{transition});assert.equal(f.run().error,false);
+  const calls=f.calls(),noticeIndex=calls.findIndex(c=>c[0]==='notify');
+  assert.ok(noticeIndex<calls.findIndex(c=>c[0]==='simple'));
+  assert.ok(noticeIndex<calls.findIndex(c=>c[0]==='checkpoint'&&c[1]==='claim'&&c[2]==='ezus_stage'));
+  assert.equal(calls[noticeIndex][7].includes('stage:100'),true);passed++;
+  const broken=fixture(source,{transition,reply:{error:true,writes_started:false}});broken.run();broken.run('20');
+  assert.equal(broken.calls().filter(c=>c[0]==='notify').length,1);passed++;
+  const stepped=fixture(source,{transition});const first=stepped.run('20',true);
+  assert.equal(first.operation_pending,true);assert.equal(stepped.ctx.directCalls,0);
+  for(let n=0;n<6;n++)stepped.run('20',true);
+  assert.equal(stepped.calls().filter(c=>c[0]==='notify').length,1);assert.equal(stepped.ctx.directCalls,1);passed++;
+  for(const notice of [{success:false,message:'Rejected'},'throw']){
+   const failed=fixture(source,{transition,notice});assert.equal(failed.run().error,true);
+   assert.equal(failed.ctx.directCalls,0);passed++;
+  }
+ }
  return {passed,scope:'Restricted simulation; no real assignment, sync or email executed'};
 }
 module.exports={runContract};

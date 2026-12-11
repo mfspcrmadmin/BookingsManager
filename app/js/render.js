@@ -43,6 +43,13 @@ const COMMUNICATION_SENDER_EMAILS = [
   "p.gonzalo@madeforspainandportugal.com"
 ];
 
+export function communicationSenderEmails(state) {
+  const welcomeUsers = ["laura", "paloma", "natalia", "martinez"].map(name => name + "@madeforspainandportugal.com");
+  return welcomeUsers.includes(String(state.currentUserEmail || "").trim().toLowerCase())
+    ? [...COMMUNICATION_SENDER_EMAILS, "welcome@madeforspainandportugal.com"]
+    : COMMUNICATION_SENDER_EMAILS;
+}
+
 export function hideSearchResults(elements) {
   elements.searchResultsCard.hidden = true;
   elements.searchResultsCount.textContent = "0 matches";
@@ -1840,10 +1847,11 @@ function renderInlineCommunicationEditors(elements, state, fields) {
     elements.mailInlineSubjectInput.value = fields.email_subject || "";
   }
   if (active === "from") {
-    const selected = COMMUNICATION_SENDER_EMAILS.indexOf(fields.email_from) !== -1
+    const senderEmails = communicationSenderEmails(state);
+    const selected = senderEmails.indexOf(fields.email_from) !== -1
       ? fields.email_from
-      : COMMUNICATION_SENDER_EMAILS[0];
-    elements.mailInlineFromSelect.innerHTML = COMMUNICATION_SENDER_EMAILS.map(function (email) { return '<option value="' + escapeHtml(email) + '"' + (email === selected ? " selected" : "") + ">" + escapeHtml(email) + "</option>"; }).join("");
+      : senderEmails[0];
+    elements.mailInlineFromSelect.innerHTML = senderEmails.map(function (email) { return '<option value="' + escapeHtml(email) + '"' + (email === selected ? " selected" : "") + ">" + escapeHtml(email) + "</option>"; }).join("");
   }
   ["to", "cc"].forEach(function (field) {
     if (active !== field) return;

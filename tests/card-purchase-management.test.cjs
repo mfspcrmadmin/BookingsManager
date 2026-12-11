@@ -18,6 +18,9 @@ function harness() {
     if (!payload) return context.crmGetRecord('Card_Purchases', id);
     const result = await context.crmUpdateRecord('Card_Purchases', payload);
     if (result.code !== 'SUCCESS') throw new Error(result.message);
+    for (const field of ['Amount', 'Card_Payment_Account', 'Transaction_Notes', 'Transaction_Date']) {
+      if (field in payload) record[field] = payload[field];
+    }
     for (const change of payload.Supporting_Documents || []) {
       if ('_delete' in change) record.Supporting_Documents = record.Supporting_Documents.filter(file => file.id !== change.id);
       else record.Supporting_Documents.push({ id: 'link-' + change.File_Id__s, File_Id__s: change.File_Id__s });
@@ -54,6 +57,30 @@ test('changed dates use Madrid winter and summer offsets', async () => {
     const h = harness();
     await h.save({ date });
     assert.equal(h.writes[0].Transaction_Date, date + 'T12:00:00' + offset);
+  }
+});
+
+test('success with the old note is rejected without replaying the write', async () => {
+  const h = harness();
+  h.record.Transaction_Notes = 'Previous note';
+  const request = h.context.requestCardPurchaseV8;
+  h.context.requestCardPurchaseV8 = async (id, payload) => {
+    const result = await request(id, payload);
+    if (payload) h.record.Transaction_Notes = 'Previous note';
+    return result;
+  };
+  const values = { amount: '100', date: '2026-10-05', accountId: '20', notes: 'New note' };
+  await assert.rejects(h.context.saveCardPurchaseEdit(h.state, '30', '10', values), /could not be verified/);
+  await assert.rejects(h.context.saveCardPurchaseEdit(h.state, '30', '10', values), /previous save/);
+  assert.equal(h.writes.length, 1);
+});
+
+test('notes can be replaced and cleared with verified readback', async () => {
+  for (const notes of ['New note', '']) {
+    const h = harness();
+    h.record.Transaction_Notes = 'Previous note';
+    await h.save({ notes });
+    assert.equal(h.record.Transaction_Notes, notes);
   }
 });
 

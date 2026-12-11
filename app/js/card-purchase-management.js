@@ -1,6 +1,6 @@
 import { simplifyErrorMessage } from "./app-feedback.js";
 import { recordEditLocks } from "./record-edit-locks.js";
-import { crmGetRecord, crmGetAllRecords, crmUpdateRecord } from "./api.js";
+import { crmGetRecord, crmGetAllRecords } from "./api.js";
 import { MODULES } from "./constants.js";
 import { escapeHtml } from "./utils.js";
 import { showFeedback } from "./app-feedback.js";
@@ -81,7 +81,7 @@ export async function openCardPurchaseDeletion(elements, state, recordId, onDele
 }
 
 export async function saveCardPurchaseEdit(state, bookingId, recordId, values) {
-  if (values.requiresReload) throw new Error("The previous save could not be verified. Close and reopen the form to check the saved documents before retrying.");
+  if (values.requiresReload) throw new Error("The previous save could not be verified. Close and reopen the form to check the saved transaction before retrying.");
   const record = await getEditableRecord(state, bookingId, recordId);
   if (values.modifiedTime !== undefined && values.modifiedTime !== record.Modified_Time) throw new Error("This transaction changed while editing. Close and reopen the form.");
   const amount = Number(values.amount), day = String(values.date || ""), date = new Date(day + "T12:00:00Z");
@@ -114,10 +114,6 @@ export async function saveCardPurchaseEdit(state, bookingId, recordId, values) {
     payload.Transaction_Date = day + "T12:00:00+0" + (madridHour - 12) + ":00";
   }
   if (documents.length) payload.Supporting_Documents = documents;
-  if (!documents.length) {
-    confirmed(await crmUpdateRecord(MODULES.cardPurchases, payload, { expectedRecord: fresh }));
-    return;
-  }
   // An uncertain write must not be replayed: it could link the same invoice twice.
   values.requiresReload = true;
   await requestCardPurchaseV8(recordId, payload, fresh.Modified_Time);
@@ -136,14 +132,17 @@ export async function saveCardPurchaseEdit(state, bookingId, recordId, values) {
       used.add(attachmentId(matches[0]));
       return true;
     });
-    if (allAdded && retained.every(file => actual.some(row => attachmentId(row) === attachmentId(file))) &&
+    const fieldsSaved = Number(saved.Amount) === amount && lookupId(saved.Card_Payment_Account) === String(values.accountId) &&
+      String(saved.Transaction_Notes ?? "").replace(/\r\n/g, "\n") === payload.Transaction_Notes.replace(/\r\n/g, "\n") &&
+      String(saved.Transaction_Date || "").slice(0, 10) === day;
+    if (fieldsSaved && allAdded && retained.every(file => actual.some(row => attachmentId(row) === attachmentId(file))) &&
         removals.every(id => !actual.some(file => attachmentId(file) === id))) {
       values.requiresReload = false;
       return;
     }
     if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 500));
   }
-  throw new Error("CRM accepted the changes, but Supporting Documents could not be verified. Close and reopen the form to check the saved documents before retrying.");
+  throw new Error("CRM accepted the request, but the transaction notes, values or Supporting Documents could not be verified. Close and reopen the form to check the saved transaction before retrying.");
 }
 
 export async function openCardPurchaseManagement(elements, state, recordId, onSaved) {

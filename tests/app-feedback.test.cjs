@@ -200,7 +200,7 @@ test("blocked session shows its holder and manual checks coalesce until availabl
   check.onclick(); check.onclick();
   assert.equal(calls, 1); assert.equal(check.disabled, true);
   resolve({ available: true }); await new Promise(setImmediate);
-  assert.match(dialog.querySelector('[data-editing-status]').textContent, /disponible/);
+  assert.match(dialog.querySelector('[data-editing-status]').textContent, /now available/);
   assert.equal(check.disabled, true); assert.equal(f.timeouts.size, 0);
 });
 test('lost editing sessions reconnect in place without requiring users to copy text or reopen', async () => {
@@ -248,7 +248,7 @@ test("late checks cannot update another booking and failed checks allow manual r
   f.context.setError({}, "Another session is editing this record");
   check.onclick(); await new Promise(setImmediate);
   assert.equal(check.disabled, false); assert.equal(f.timeouts.size, 0);
-  assert.match(f.dialog().querySelector('[data-editing-status]').textContent, /Revisa tu/);
+  assert.match(f.dialog().querySelector('[data-editing-status]').textContent, /Check your connection/);
 });
 
 test("lost session copies current form values and provides manual clipboard fallback", async () => {

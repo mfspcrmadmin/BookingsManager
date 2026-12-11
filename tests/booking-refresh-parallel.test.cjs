@@ -16,6 +16,7 @@ function fixture() {
   const state = { selectedBookingId: 'one', selectedBooking: oldBooking, services: [{ id: 'old-service' }], steps: [{ id: 'old-step' }], activeTab: 'services' };
   const noop = () => {};
   const context = vm.createContext({ state, elements: { bookingSearch: {} }, MODULES: { bookings: 'Deals' },
+    updateBookingQueueRecord: require('./helpers/booking-queue-record.cjs'),
     automaticNotifications: { reset: noop }, bookingTasks: { reset: noop, ensure: noop }, bookingDocuments: { reset: noop, sync: noop },
     canLeaveBookingWorkspace: () => true,
     crmGetRecord: async () => ({ id: 'one', Deal_Name: 'After' }), loadBookingBlueprintForBooking: async () => ({}),
@@ -29,6 +30,7 @@ function fixture() {
       'renderTravelersWorkspace', 'renderBookingBrowserPanel', 'renderPaymentsWorkspace', 'ensureActiveCreatorReports', 'setNotice'].map(name => [name, noop]))
   });
   vm.runInContext(workspace, context);
+  state.bookings = [oldBooking];
   return { context, state, oldBooking, calls, errors, services, steps,
     run: options => context.loadBookingWorkspace('one', { parallelRelatedReads: true, protectPendingEdits: true, throwOnError: true, ...options }) };
 }
@@ -39,9 +41,11 @@ test('post-sync refresh starts both reads and waits for both before replacing da
   assert.deepEqual(f.calls, ['services', 'steps']);
   f.steps.resolve([{ id: 'new-step' }]); await new Promise(setImmediate);
   assert.equal(f.state.selectedBooking, f.oldBooking);
+  assert.equal(f.state.bookings[0], f.oldBooking);
   assert.equal(f.state.services[0].id, 'old-service');
   f.services.resolve([{ id: 'new-service' }]); await pending;
   assert.equal(f.state.selectedBooking.Deal_Name, 'After');
+  assert.equal(f.state.bookings[0].Deal_Name, 'After');
   assert.equal(f.state.steps[0].id, 'new-step');
   assert.equal(f.state.services[0].id, 'new-service');
   assert.deepEqual(f.errors, []);

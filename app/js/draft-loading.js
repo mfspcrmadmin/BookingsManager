@@ -1,21 +1,21 @@
 const activeDraftAnimations = new WeakMap();
 const winterDraftPhrases = [
-  "Preparando borradores con un toque de magia navideña…",
-  "Calentando un chocolate mientras llegan tus reservas…",
-  "Pidiendo a los elfos que revisen los archivos adjuntos…",
-  "Despejando la nieve del camino hacia tu próximo viaje…",
-  "Envolviendo tus borradores para regalo…",
-  "Poniendo una bufanda a tus referencias de reserva…",
-  "Consultando la lista de deseos de tus viajeros…",
-  "Encendiendo luces de Navidad para iluminar el itinerario…",
-  "Llevando tus emails en trineo hasta la bandeja de borradores…",
-  "Horneando galletas de jengibre mientras preparamos tus borradores…",
-  "Buscando una habitación con vistas a un paisaje nevado…",
-  "Añadiendo una pizca de canela y unos copos de nieve…",
-  "Consultando a los duendecillos de Papá Noel…",
-  "Preparando el chocolate caliente a los proveedores…",
-  "Decorando el árbol de Navidad con tus itinerarios…",
-  "Cantando villancicos mientras revisamos tus borradores…"
+  "Preparing your drafts with a little festive magic...",
+  "Warming up some hot chocolate while your bookings arrive...",
+  "Asking the elves to check the attachments...",
+  "Clearing the snow from the path to your next trip...",
+  "Gift-wrapping your drafts...",
+  "Putting a scarf on your booking references...",
+  "Checking your travelers' wish lists...",
+  "Lighting up the itinerary with Christmas lights...",
+  "Delivering your emails to the drafts folder by sleigh...",
+  "Baking gingerbread while we prepare your drafts...",
+  "Finding a room with a view of the snowy landscape...",
+  "Adding a pinch of cinnamon and a few snowflakes...",
+  "Checking in with Santa's little helpers...",
+  "Preparing hot chocolate for your suppliers...",
+  "Decorating the Christmas tree with your itineraries...",
+  "Singing carols while we check your drafts..."
 ];
 
 export function stopDraftLoading(modal) {

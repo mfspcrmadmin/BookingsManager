@@ -3631,6 +3631,17 @@ body:has(.blueprint-transition-dialog) .notice { backdrop-filter: none; }
 .change-request-context { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .change-request-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .change-request-description { grid-column: 1 / -1; }
+.report-cc-field { grid-column: 1 / -1; min-width: 0; }
+.report-cc-optional, .report-cc-field small { color: #667085; font-size: 11px; font-weight: 400; }
+.report-cc-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 9px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff; }
+.report-cc-editor:focus-within { border-color: #84adff; box-shadow: 0 0 0 3px #eff4ff; }
+.report-cc-tags { display: contents; }
+.report-cc-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; padding: 3px 4px 3px 8px; border: 1px solid #d1e0ff; border-radius: 6px; background: #eff4ff; color: #1849a9; font-size: 12px; }
+.report-cc-tag > span { overflow-wrap: anywhere; min-width: 0; }
+.report-cc-tag button { display: grid; place-items: center; flex-shrink: 0; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; font-size: 18px; cursor: pointer; }
+.report-cc-tag button:hover { background: #d1e0ff; }
+.report-cc-tag button:focus-visible { outline: 2px solid #175cd3; outline-offset: 1px; }
+.report-cc-editor input[type="text"] { flex: 1 1 190px; width: auto; min-width: 100px; padding: 5px 2px; border: 0; background: transparent; box-shadow: none; outline: none; font-size: 12px; }
 .change-request-description textarea { min-height: 110px; resize: vertical; }
 .cancellation-dialog-panel { width: min(760px, calc(100% - 32px)); }
 .cancellation-context { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -4893,7 +4904,13 @@ th[aria-sort="descending"] .table-sort-indicator { opacity: 1; color: #126750; }
 .table-sort-button:focus-visible { outline: 2px solid #2e90fa; outline-offset: 2px; border-radius: 2px; }
 /* Booking details reviewed before creating an Ezus project. */
 .create-ezus-dialog .ezus-date-range { margin-top: 12px; }
-.create-ezus-dialog .ezus-range-toggle { display: flex; align-items: center; gap: 8px; padding: 6px 0; border: 0; background: transparent; color: #0f766e; font: 600 12px/1.5 var(--font-body); cursor: pointer; }
+.create-ezus-dialog .ezus-date-input { position: relative; display: block; }
+.create-ezus-dialog .ezus-date-input input { width: 100%; padding-right: 40px; box-sizing: border-box; }
+.create-ezus-dialog .ezus-date-calendar { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 32px; height: 32px; padding: 6px; border: 0; border-radius: 6px; background: transparent; color: #0f766e; cursor: pointer; }
+.create-ezus-dialog .ezus-date-calendar:hover, .create-ezus-dialog .ezus-date-calendar[aria-expanded="true"] { background: #e6f4f1; }
+.create-ezus-dialog .ezus-date-calendar svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.create-ezus-dialog .ezus-date-calendar:focus-visible { outline: 2px solid #0f766e; outline-offset: 1px; }
+
 .create-ezus-dialog .ezus-range-panel { margin-top: 8px; padding: 16px; border: 1px solid #dce7e1; border-radius: 10px; background: #fff; }
 .create-ezus-dialog .ezus-range-panel[hidden] { display: none; }
 .create-ezus-dialog .ezus-range-selection { display: flex; align-items: center; justify-content: center; gap: 12px; }
@@ -4955,7 +4972,9 @@ dialog.create-ezus-dialog .booking-action-dialog-panel { position: static; displ
 .create-ezus-dialog button:focus-visible, .create-ezus-dialog a:focus-visible { outline: 2px solid #52856b; outline-offset: 2px; }
 .create-ezus-dialog .ezus-extra-fields { margin-top: 20px; }
 .create-ezus-dialog [data-error], .create-ezus-dialog .ezus-field-error { color: #b42318; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.create-ezus-dialog [aria-invalid="true"] { border-color: #b42318; }
+.create-ezus-dialog .field input[aria-invalid="true"]:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]), .create-ezus-dialog .field select[aria-invalid="true"] { border-color: #b42318; background-color: #fffbfa; }
+.create-ezus-dialog .field input[aria-invalid="true"]:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=file]):focus, .create-ezus-dialog .field select[aria-invalid="true"]:focus { border-color: #b42318; outline-color: #b42318; }
+.create-ezus-dialog .ezus-date-input:has(input[aria-invalid="true"]) .ezus-date-calendar { color: #b42318; }
 .create-ezus-dialog .booking-action-dialog-footer { display: flex; flex: none; justify-content: flex-end; gap: 10px; margin: 0; border-top: 1px solid #e7ebe8; padding: 16px 24px; background: #fff; }
 .create-ezus-dialog .button { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; padding: 8px 16px; border: 1px solid #d0d5dd; border-radius: 8px; background: #fff; color: #344054; font-size: 13px; font-weight: 600; cursor: pointer; box-shadow: none; }
 .create-ezus-dialog .booking-action-button { border-color: #126750; background: #126750; color: #fff; }

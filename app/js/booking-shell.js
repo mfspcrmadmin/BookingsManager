@@ -1,4 +1,7 @@
+import { QUEUE_ROLE_LABELS, renderQueueFilters } from "./booking-queue-filters.js";
+import { configureUserPreferences } from "./user-preferences.js";
 import { renderSpecialHandling, loadSpecialHandling, renderSpecialStatus } from "./booking-special-handling.js";
+import { renderBookingLoading, renderBookingRailLoading } from "./booking-loading.js";
 import { getWidgetPermissions } from "./widget-permissions.js";
 import { renderBookingFinancial } from "./booking-financial.js";
 import { renderBookingOverview, loadOverviewConsortia } from "./booking-overview.js";
@@ -8,7 +11,7 @@ import { observeQueueDeskCells } from "./booking-queue-desk.js";
 import { observeQueueTaskCells, loadQueueTasks } from "./booking-queue-tasks.js";
 import { sortTableRows, queueSortValue, sortableHeader, bindTableSort, nextTableSort } from "./table-sorting.js";
 import { renderBookingTags } from "./booking-tags.js";
-import { getQueueTablePreferences, getQueueVisibleColumns, queueColumnButton, configureQueueTable } from "./booking-queue-table.js";
+import { getQueueTablePreferences, getQueueVisibleColumns, queueColumnButton, configureQueueTable, configureQueueTextSize } from "./booking-queue-table.js";
 import {
   escapeHtml,
   formatCurrency,
@@ -75,14 +78,29 @@ export function renderBookingSummary(elements, state) {
 
 export function renderBookingWorkspace(elements, state) {
   const booking = state.selectedBooking;
+  const loading = !booking && Boolean(state.bookingWorkspaceLoadingLabel);
+  const wasLoading = elements.bookingMainShell?.classList.contains("is-loading-booking");
+  elements.bookingMainShell?.classList.toggle("is-loading-booking", loading);
+  if (loading) elements.bookingMainShell?.classList.remove("is-booking-revealed");
+  else if (wasLoading && booking) elements.bookingMainShell?.classList.add("is-booking-revealed");
   applyBookingBrowserLayoutState(elements, state);
   applyBookingRailLayoutState(elements, state);
+  if (elements.bookingRail?.querySelector) {
+    let placeholder = elements.bookingRail.querySelector('[data-rail-loading]');
+    if (loading && !placeholder) {
+      placeholder = document.createElement('div');
+      placeholder.dataset.railLoading = '';
+      placeholder.innerHTML = renderBookingRailLoading();
+      elements.bookingRail.appendChild(placeholder);
+    }
+    if (placeholder) placeholder.hidden = !loading;
+  }
   renderBookingAdminActions(elements, state, booking);
 
   if (!booking) {
     state.workspaceFocusMode = false;
     if (elements.bookingMainShell) {
-      elements.bookingMainShell.classList.add("is-empty-workspace");
+      elements.bookingMainShell.classList.toggle("is-empty-workspace", !loading);
       elements.bookingMainShell.classList.remove("is-workspace-focus");
     }
     if (elements.toggleWorkspaceFocus) {
@@ -167,11 +185,14 @@ function renderBookingAdminActions(elements, state, booking) {
 export function renderBookingBrowser(options) {
   const elements = options.elements;
   const state = options.state;
+  configureUserPreferences(elements.bookingBrowserPanel, state);
   const onBookingSelected = options.onBookingSelected;
   const onSyncBooking = options.onSyncBooking;
   // Disconnect observations from the previous render, including empty states.
   observeQueueDeskCells(elements.bookingBrowserBody, null, null);
   observeQueueTaskCells(elements.bookingBrowserBody, null);
+  const compact = elements.bookingBrowserPanel?.querySelector("#booking-queue-compact");
+  if (compact) observeQueueTaskCells(compact, null);
   const ownerOptions = buildBookingBrowserOwnerOptions(state);
   const stageOptions = buildBookingBrowserStageOptions(state.bookings, state.bookingBrowserStageOptions);
   const hasStageOptions = stageOptions.length > 0;
@@ -180,24 +201,25 @@ export function renderBookingBrowser(options) {
   const pendingStages = Array.isArray(state.bookingBrowserPendingStages) ? state.bookingBrowserPendingStages : [];
   const isWide = Boolean(state.bookingBrowserWide);
   const tablePreferences = getQueueTablePreferences(state);
+  if (elements.bookingBrowserPanel?.querySelector("#queue-text-size-controls")) configureQueueTextSize(elements, tablePreferences, () => renderBookingBrowser(options));
   const visibleColumns = getQueueVisibleColumns(tablePreferences, isWide);
   const columnCount = visibleColumns.length + 1;
-  const isWorkspaceLoading = !state.initialized || state.bookingBrowserLoading;
+  const isWorkspaceLoading = !state.initialized || state.bookingBrowserLoading || state.bookingBrowserLoadingMore;
   const filterSummary = elements.bookingBrowserPanel?.querySelector("#queue-filter-summary");
-  const roleLabels = { booking_owner: "Booking owner", sales_rep: "Sales rep", reservations_rep: "Reservations rep", accounting_rep: "Accounting rep", guest_relations_rep: "Guest relations rep", hour_rep: "24h rep" };
-  const roleLabel = roleLabels[state.bookingBrowserSearchField] || "User";
+  const roleLabel = QUEUE_ROLE_LABELS[state.bookingBrowserPendingSearchField || state.bookingBrowserSearchField] || "Owner";
   const ownerLabel = elements.bookingBrowserOwner?.closest("label")?.querySelector("span");
   if (ownerLabel) ownerLabel.textContent = roleLabel;
   if (filterSummary) {
     const pending = !state.bookingBrowserFiltersApplied || pendingOwnerId !== String(state.bookingBrowserOwnerId || "") ||
       JSON.stringify([...pendingStages].sort()) !== JSON.stringify([...(state.bookingBrowserStages || [])].sort());
     const ownerName = ownerOptions.find(option => String(option.value) === String(state.bookingBrowserOwnerId))?.label || "";
-    const applied = state.bookingBrowserFiltersApplied ? "Showing: " + ownerName + " · " + getBookingBrowserStagesLabel(stageOptions, state.bookingBrowserStages || []) : "Choose a user and stages, then apply filters.";
+    const applied = state.bookingBrowserFiltersApplied ? "Showing: " + (ownerName || "All users") + " · " + getBookingBrowserStagesLabel(stageOptions, state.bookingBrowserStages || []) : "Choose the filters to apply.";
     filterSummary.textContent = (pending && state.bookingBrowserFiltersApplied ? "Changes not applied. " : "") + applied;
     filterSummary.dataset.pending = String(pending);
   }
 
   applyBookingBrowserLayoutState(elements, state);
+  if (isWide || !compact) {
   elements.bookingBrowserHead.innerHTML = visibleColumns.map(column => sortableHeader(column, state.bookingQueueSort)).join("") + queueColumnButton();
   configureQueueTable(elements, tablePreferences, isWide, () => renderBookingBrowser(options));
   bindTableSort(elements.bookingBrowserHead, async key => {
@@ -231,9 +253,10 @@ export function renderBookingBrowser(options) {
     elements.bookingBrowserHead.querySelector('[data-table-sort="' + key + '"]')?.focus();
   });
   elements.bookingBrowserHead.removeAttribute("aria-busy");
+  }
 
   elements.bookingBrowserSearchBy.innerHTML = buildBookingBrowserSearchByOptions(
-    state.bookingBrowserSearchField
+    state.bookingBrowserPendingSearchField || state.bookingBrowserSearchField
   );
   elements.bookingBrowserOwner.innerHTML = buildBookingBrowserOwnerOptionMarkup(
     ownerOptions,
@@ -251,12 +274,12 @@ export function renderBookingBrowser(options) {
         return [
           '<label class="booking-stage-option">',
           '  <input type="checkbox" data-stage-filter value="' + escapeHtml(stageValue) + '"' + (isSelected ? " checked" : "") + '>',
-          '  <span>' + escapeHtml(stageValue) + "</span>",
+          '  <span>' + escapeHtml(queueStageLabel(stageValue)) + "</span>",
           "</label>"
         ].join("");
       }).join("")
     ].join("")
-    : '<div class="booking-stage-empty">No stages available in the current booking list.</div>';
+    : '<div class="booking-stage-empty">No stages available.</div>';
   elements.bookingBrowserStagesMenu.hidden = !state.bookingBrowserStagesMenuOpen;
   elements.bookingBrowserStagesToggle.textContent = hasStageOptions
     ? getBookingBrowserStagesLabel(stageOptions, pendingStages)
@@ -265,7 +288,7 @@ export function renderBookingBrowser(options) {
   elements.bookingBrowserOwner.disabled = isWorkspaceLoading;
   elements.bookingBrowserStagesToggle.disabled = isWorkspaceLoading || !hasStageOptions;
   if (elements.bookingBrowserLoad) {
-    elements.bookingBrowserLoad.disabled = isWorkspaceLoading || !(pendingOwnerId && pendingStages.length);
+    elements.bookingBrowserLoad.disabled = isWorkspaceLoading || !pendingStages.length;
   }
   if (elements.bookingBrowserRefresh) {
     elements.bookingBrowserRefresh.disabled = isWorkspaceLoading;
@@ -290,7 +313,34 @@ export function renderBookingBrowser(options) {
     stageFilterContainer.classList.toggle("is-empty", !hasStageOptions);
   }
 
-  elements.bookingBrowserCount.textContent = state.bookingBrowserLoading ? "Loading bookings..." : state.bookingBrowserError ? "Search failed" : "Bookings (" + filteredBookings.length + ")";
+  elements.bookingBrowserCount.textContent = state.bookingBrowserLoading ? "Loading bookings..." : state.bookingBrowserError ? "Search failed" : filteredBookings.length + " bookings loaded" + (state.bookingBrowserHasMore ? " \u00b7 More available" : "");
+
+  if (elements.bookingBrowserPanel?.querySelector("#queue-primary-search")) renderQueueFilters(elements, state, stageOptions, ownerOptions, isWorkspaceLoading);
+  const secondary = elements.bookingBrowserPanel?.querySelector(".queue-secondary-filters");
+  if (secondary) {
+    secondary.open = isWide ? state.bookingBrowserWideFiltersOpen !== false : Boolean(state.bookingBrowserFiltersOpen);
+    const fields = elements.bookingBrowserPanel.querySelector("#queue-filter-fields");
+    const syncDisclosure = () => {
+      if (fields) fields.hidden = !secondary.open;
+      secondary.querySelector("summary").setAttribute("aria-expanded", String(secondary.open));
+    };
+    syncDisclosure();
+    secondary.ontoggle = () => {
+      if (state.bookingBrowserWide) state.bookingBrowserWideFiltersOpen = secondary.open;
+      else state.bookingBrowserFiltersOpen = secondary.open;
+      syncDisclosure();
+    };
+  }
+  if (compact) {
+    compact.hidden = isWide;
+    elements.bookingBrowserHead.closest("table").hidden = !isWide;
+    if (!isWide) {
+      renderCompactBookingQueue(compact, filteredBookings, state, onBookingSelected);
+      elements.bookingBrowserBody.innerHTML = "";
+      return;
+    }
+    compact.innerHTML = "";
+  }
 
   if (state.bookingBrowserLoading) {
     elements.bookingBrowserBody.innerHTML = [
@@ -312,7 +362,7 @@ export function renderBookingBrowser(options) {
       '<tr class="booking-browser-empty-row">',
       '  <td colspan="' + columnCount + '" class="table-empty booking-browser-empty">',
       '    <strong>' + (state.bookingBrowserError ? 'Could not load bookings' : 'No bookings found') + '</strong>',
-      '    <span>' + escapeHtml(state.bookingBrowserError || (state.bookings.length ? 'The current filters exclude the loaded bookings.' : 'CRM returned no bookings for this search.')) + '</span>',
+      '    <span>' + escapeHtml(state.bookingBrowserError || (state.bookings.length ? 'The loaded bookings do not match these filters.' : 'No bookings match this search.')) + '</span>',
       '    <details class="booking-queue-search-details"><summary>Search details</summary><p>' + escapeHtml(diagnostic) + '</p></details>',
       '  </td>',
       '</tr>'
@@ -321,10 +371,11 @@ export function renderBookingBrowser(options) {
   }
 
   elements.bookingBrowserBody.innerHTML = filteredBookings.map(function (booking) {
-    const isActive = String(booking.id) === String(state.selectedBookingId || "") ? " active-row" : "";
+    const activeId = state.bookingWorkspaceLoadingContext?.id || state.selectedBookingId;
+    const isActive = String(booking.id) === String(activeId || "") ? " active-row" : "";
 
     return [
-      '<tr class="booking-browser-row' + isActive + '" data-browser-booking-id="' + escapeHtml(booking.id) + '">',
+      '<tr tabindex="0" class="booking-browser-row' + isActive + '"' + (isActive ? ' aria-current="true"' : '') + ' data-browser-booking-id="' + escapeHtml(booking.id) + '">',
       visibleColumns.map(function (column) {
         return '<td data-queue-column="' + column.key + '"' + (column.key === "sync" ? ' class="booking-browser-sync-cell"' : '') + '>' + renderQueueCell(column.key, booking, state) + '</td>';
       }).join(""),
@@ -333,9 +384,18 @@ export function renderBookingBrowser(options) {
     ].join("");
   }).join("");
 
+  if (filteredBookings.length >= 20 && state.bookingBrowserHasMore) {
+    elements.bookingBrowserBody.insertAdjacentHTML("beforeend", '<tr><td colspan="' + columnCount + '" class="table-empty" role="status">' +
+      (state.bookingBrowserLoadingMore ? '<span class="table-loading-indicator" aria-hidden="true"></span> Loading more bookings...' :
+        (state.bookingBrowserMoreError ? escapeHtml(state.bookingBrowserMoreError) + ' ' : '') + '<button type="button" class="button tertiary compact" data-queue-more>Load 20 more</button>') + '</td></tr>');
+  }
+
   observeQueueDeskCells(elements.bookingBrowserBody, options.onLoadDeskTicket, formatDeskLatestInteraction);
   observeQueueTaskCells(elements.bookingBrowserBody, state);
   Array.prototype.forEach.call(elements.bookingBrowserBody.querySelectorAll("tr[data-browser-booking-id]"), function (row) {
+    row.addEventListener("keydown", event => {
+      if (event.target === row && ["Enter", " "].includes(event.key)) { event.preventDefault(); row.click(); }
+    });
     row.addEventListener("click", function () {
       const bookingId = row.getAttribute("data-browser-booking-id");
       const booking = state.bookings.find(function (entry) {
@@ -359,14 +419,52 @@ export function renderBookingBrowser(options) {
   });
 }
 
+function formatCompactTravelDates(arrival, departure) {
+  const start = arrival ? new Date(String(arrival).slice(0, 10) + "T00:00:00Z") : null;
+  const end = departure ? new Date(String(departure).slice(0, 10) + "T00:00:00Z") : null;
+  if (!start || !end || Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) {
+    return formatQueueDate(arrival) + " \u2013 " + formatQueueDate(departure);
+  }
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).formatRange(start, end);
+}
+
+function renderCompactBookingQueue(root, bookings, state, onSelect) {
+  const focused = root.querySelector("[data-browser-booking-id]:focus")?.dataset.browserBookingId;
+  const scroll = root.closest(".booking-browser-results-scroll");
+  const top = scroll?.scrollTop || 0;
+  const active = String(state.bookingWorkspaceLoadingContext?.id || state.selectedBookingId || "");
+  if (state.bookingBrowserLoading) root.innerHTML = '<div class="queue-list-message" role="status"><span class="table-loading-indicator" aria-hidden="true"></span> Loading bookings...</div>';
+  else if (state.bookingBrowserError) root.innerHTML = '<div class="queue-list-message" role="alert"><strong>Could not load bookings</strong><span>' + escapeHtml(state.bookingBrowserError) + '</span></div>';
+  else if (!bookings.length) root.innerHTML = '<div class="queue-list-message"><strong>No bookings found</strong><span>Try another search or change the filters.</span></div>';
+  else root.innerHTML = bookings.map(booking => {
+    const owner = getBookingOwnerInfo(booking);
+    const showOwner = owner?.label && (String(owner.value) !== String(state.bookingBrowserOwnerId || "") || state.bookingBrowserSearchField !== "booking_owner");
+    const travelers = Number(booking.Travelers_Number || 0);
+    return '<div role="listitem"><button type="button" class="queue-booking-card' + (String(booking.id) === active ? ' is-selected' : '') + '" data-browser-booking-id="' + escapeHtml(booking.id) + '"' + (String(booking.id) === active ? ' aria-current="true"' : '') + '>' +
+      '<span class="queue-card-title"><strong>' + escapeHtml(booking.Deal_Name || 'Untitled booking') + '</strong><span aria-hidden="true">&rsaquo;</span></span>' +
+      '<span class="queue-card-reference">' + escapeHtml(booking.MFSP_Reference || '\u2014') + (showOwner ? '<span class="queue-card-owner">Owner: ' + escapeHtml(owner.label) + '</span>' : '') + '</span>' +
+      '<span class="queue-card-meta"><span>' + escapeHtml(formatCompactTravelDates(booking.Arrival_Date, booking.Departure_Date)) + '</span><span>' + travelers + (travelers === 1 ? ' traveler' : ' travelers') + '</span></span>' +
+      '<span class="queue-card-footer">' + renderBookingBrowserStage(booking.Stage) + renderQueueSyncNotice(booking, state) + '<span data-queue-tasks="' + escapeHtml(booking.id) + '" data-queue-task-compact></span></span></button></div>';
+  }).join('');
+  if (!state.bookingBrowserLoading && !state.bookingBrowserError && bookings.length >= 20 && state.bookingBrowserHasMore) root.insertAdjacentHTML('beforeend', '<div class="queue-load-more" role="status">' +
+    (state.bookingBrowserLoadingMore ? '<span class="table-loading-indicator" aria-hidden="true"></span> Loading more bookings...' : (state.bookingBrowserMoreError ? '<p>' + escapeHtml(state.bookingBrowserMoreError) + '</p>' : '') + '<button type="button" class="button tertiary compact" data-queue-more>Load 20 more</button>') + '</div>');
+  root.querySelectorAll('[data-browser-booking-id]').forEach(button => button.onclick = () => {
+    const booking = bookings.find(entry => String(entry.id) === button.dataset.browserBookingId);
+    if (booking) onSelect(booking);
+  });
+  observeQueueTaskCells(root, state);
+  if (scroll) scroll.scrollTop = top;
+  if (focused) root.querySelector('[data-browser-booking-id="' + focused + '"]')?.focus({ preventScroll: true });
+}
+
 function renderQueueCell(key, booking, state) {
   switch (key) {
-    case "booking": return escapeHtml(booking.Deal_Name || "-");
-    case "tasks": return '<span data-queue-tasks="' + escapeHtml(booking.id) + '">Loading tasks…</span>';
+    case "booking": return '<strong class="queue-booking-name">' + escapeHtml(booking.Deal_Name || "-") + '</strong><span class="queue-booking-reference">' + escapeHtml(booking.MFSP_Reference || "-") + "</span>";
+    case "tasks": return '<span data-queue-tasks="' + escapeHtml(booking.id) + '">Loading tasks...</span>';
     case "salesTags": return renderBookingTags(booking, true, "Sales_Tags_JSON");
     case "reservationsTags": return renderBookingTags(booking, true, "Reservations_Tags_JSON");
     case "mfsp": return escapeHtml(booking.MFSP_Reference || "-");
-    case "arrival": return escapeHtml(formatQueueDate(booking.Arrival_Date));
+    case "arrival": return escapeHtml(formatCompactTravelDates(booking.Arrival_Date, booking.Departure_Date));
     case "departure": return escapeHtml(formatQueueDate(booking.Departure_Date));
     case "stage": return renderBookingBrowserStage(booking.Stage);
     case "travelers": return escapeHtml(booking.Travelers_Number || "-");
@@ -378,7 +476,7 @@ function renderQueueCell(key, booking, state) {
       const ticketId = firstTextValue(booking.Desk_Ticket_ID, booking.Desk_Ticket_Id, booking.DeskTicketID, booking["Desk Ticket ID"]);
       if (!ticketId || ticketId === "-") return "No Desk ticket";
       const selectedTicket = String(booking.id) === String(state.selectedBookingId) && state.deskTicketLoadedBookingId === state.selectedBookingId ? state.deskTicket : null;
-      return '<strong data-queue-desk-ticket="' + escapeHtml(ticketId) + '" data-queue-desk-party="' + escapeHtml(selectedTicket?.latest_interaction?.party || "system") + '">' + escapeHtml(selectedTicket ? formatDeskLatestInteraction(selectedTicket) : "Loading latest interaction…") + '</strong>';
+      return '<strong data-queue-desk-ticket="' + escapeHtml(ticketId) + '" data-queue-desk-party="' + escapeHtml(selectedTicket?.latest_interaction?.party || "system") + '">' + escapeHtml(selectedTicket ? formatDeskLatestInteraction(selectedTicket) : "Loading latest interaction...") + '</strong>';
     }
     default: return "";
   }
@@ -388,42 +486,55 @@ function formatQueueDate(value) {
   if (!value) return "-";
   const date = new Date(String(value).slice(0, 10) + "T00:00:00Z");
   if (Number.isNaN(date.getTime())) return String(value);
-  return new Intl.DateTimeFormat("en-US", {
+  return new Intl.DateTimeFormat("en-GB", {
     month: "short", day: "numeric", year: "numeric", timeZone: "UTC"
   }).format(date);
 }
 
-function renderBookingBrowserSync(booking, state) {
-  const lastSyncAtRaw = getBookingRawValue(booking, ["Last_Ezus_Sync_At", "Last EZUS Sync At", "Last_EZUS_Sync_At"]);
-  const lastSyncBy = getBookingValue(booking, ["Last_Ezus_Sync_By", "Last EZUS Sync By", "Last_EZUS_Sync_By"]);
-  const lastSyncAt = lastSyncAtRaw ? new Date(lastSyncAtRaw) : null;
-  const syncLabel = lastSyncAt && !Number.isNaN(lastSyncAt.getTime())
-    ? formatElapsedTime(Date.now() - lastSyncAt.getTime()) + " ago"
-    : "No sync recorded";
-  const syncMessage = buildEzusSyncMessage(booking, lastSyncAtRaw);
-  const tooltip = "Last synchronized by: " + (lastSyncBy || "Unknown") + ". When: " + (lastSyncAtRaw ? formatDateTime(lastSyncAtRaw) : "Unknown");
-  const isSyncing = Boolean(state.syncingEzusBookingIds && state.syncingEzusBookingIds[String(booking.id)]);
-  const canSync = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(booking.Ezus_Project_ID || "").trim()) && !isSyncing;
-  return [
-    '<div class="booking-browser-sync">',
-    '  <strong title="' + escapeHtml(tooltip) + '">' + escapeHtml(syncLabel) + "</strong>",
-    '  <button class="button tertiary compact booking-browser-sync-button' + (isSyncing ? " is-loading" : "") + '" type="button" data-browser-sync-booking-id="' + escapeHtml(booking.id) + '"' + (canSync ? "" : " disabled") + (isSyncing ? ' aria-label="Synchronizing with EZUS" aria-busy="true"' : "") + ">" + (isSyncing ? '<span class="booking-browser-sync-spinner" aria-hidden="true"></span><span>Syncing...</span>' : "Sync EZUS") + "</button>",
-    syncMessage ? '  <span class="booking-browser-sync-note ' + escapeHtml(syncMessage.className) + '">' + escapeHtml(syncMessage.text) + "</span>" : "",
-    "</div>"
-  ].join("");
+function renderQueueSyncNotice(booking, state) {
+  if (state.syncingEzusBookingIds?.[String(booking.id)]) return '<span class="queue-sync-notice is-syncing" role="status">Syncing...</span>';
+  const last = getBookingRawValue(booking, ["Last_Ezus_Sync_At", "Last EZUS Sync At", "Last_EZUS_Sync_At"]);
+  return buildEzusSyncMessage(booking, last) ? '<span class="queue-sync-notice"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 7a6.5 6.5 0 0 0-11-2L3 7m0-4v4h4M4 13a6.5 6.5 0 0 0 11 2l2-2m0 4v-4h-4"/></svg>Sync pending</span>' : "";
 }
 
+function renderBookingBrowserSync(booking, state) {
+  const raw = getBookingRawValue(booking, ["Last_Ezus_Sync_At", "Last EZUS Sync At", "Last_EZUS_Sync_At"]);
+  const by = getBookingValue(booking, ["Last_Ezus_Sync_By", "Last EZUS Sync By", "Last_EZUS_Sync_By"]);
+  const last = raw ? new Date(raw) : null;
+  const when = last && !Number.isNaN(last.getTime()) ? new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Madrid" }).format(last) : "No sync recorded";
+  const syncing = Boolean(state.syncingEzusBookingIds?.[String(booking.id)]);
+  const canSync = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(String(booking.Ezus_Project_ID || "").trim()) && !syncing;
+  return '<div class="booking-browser-sync">' + renderQueueSyncNotice(booking, state) +
+    '<span class="queue-sync-time" title="' + escapeHtml("Last synchronized by: " + (by || "Unknown")) + '">' + escapeHtml(when) + '</span>' +
+    '<button class="button tertiary compact booking-browser-sync-button" type="button" data-browser-sync-booking-id="' + escapeHtml(booking.id) + '"' + (canSync ? '' : ' disabled') + (syncing ? ' aria-busy="true"' : '') + '>' + (syncing ? '<span class="booking-browser-sync-spinner" aria-hidden="true"></span>Syncing...' : 'Sync EZUS') + '</button></div>';
+}
+
+function queueStageLabel(stage) { return String(stage || "No stage"); }
+
 function renderBookingBrowserStage(stage) {
-  const label = String(stage || "-");
-  const color = getBookingBrowserStageColor(label);
+  const label = queueStageLabel(stage);
+  const color = getBookingBrowserStageColor(String(stage || ""));
 
   if (!color) {
     return '<span class="booking-browser-stage">' + escapeHtml(label) + "</span>";
   }
 
-  return '<span class="booking-browser-stage" style="background-color:' + color + "; color:" + getReadableTextColor(color) + '">' +
+  const textColor = queueStageTextColor(color);
+  const background = textColor === '#ffffff' ? 'color-mix(in srgb, ' + color + ' 80%, #17251d)' : 'color-mix(in srgb, ' + color + ' 75%, white)';
+  return '<span class="booking-browser-stage" style="--queue-stage-color:' + color + ';--queue-stage-background:' + background + ';--queue-stage-text:' + textColor + '">' +
     escapeHtml(label) +
     "</span>";
+}
+
+function queueStageTextColor(color) {
+  // Classify the original stage colour before any pastel background mixing.
+  const luminance = channels => channels.map(value => {
+    const channel = value / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  }).reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+  const rgb = color.slice(1).match(/../g).map(value => parseInt(value, 16));
+  const background = luminance(rgb);
+  return background < 0.30 ? '#ffffff' : '#17251d';
 }
 
 function getBookingBrowserStageColor(stage) {
@@ -577,14 +688,7 @@ function renderSummaryHero(booking) {
 
 function renderWorkspaceEmptyState(state) {
   if (state.bookingWorkspaceLoadingLabel) {
-    return [
-      '<section class="workspace-surface workspace-empty-state workspace-empty-state--loading" role="status" aria-live="polite" aria-busy="true">',
-      '  <div class="workspace-empty-state-copy">',
-      '    <span class="table-loading-indicator" aria-hidden="true"></span>',
-      '    <strong>Loading booking: ' + escapeHtml(state.bookingWorkspaceLoadingLabel) + '</strong>',
-      '  </div>',
-      '</section>'
-    ].join("");
+    return renderBookingLoading(state);
   }
   const isBookingQueueLoading = !state.initialized || state.bookingBrowserLoading;
 
@@ -602,6 +706,7 @@ function renderWorkspaceEmptyState(state) {
   return [
     '<section class="workspace-surface workspace-empty-state">',
     '  <div class="workspace-empty-state-copy">',
+      '    <span class="workspace-welcome-mark" aria-hidden="true">↗</span>',
     '    <span class="workspace-section-eyebrow">Booking workspace</span>',
     '    <strong>Choose a booking to start working</strong>',
     "  </div>",
@@ -618,8 +723,8 @@ function renderWorkspaceDashboard(booking) {
     '<section class="workspace-surface workspace-hero-card booking-header">',
     '  <div class="workspace-hero-top booking-header-top">',
     '    <div class="workspace-hero-copy">',
-    '      <span class="workspace-section-eyebrow">Active booking</span>',
-    '      <h2>' + escapeHtml([booking.MFSP_Reference, booking.Deal_Name].filter(Boolean).join(" · ") || "Booking") + "</h2>",
+    '      <h2 class="booking-header-title"><span>' + escapeHtml(booking.Deal_Name || "Booking") + '</span><span class="booking-header-reference-group"><span class="booking-header-title-separator" aria-hidden="true">|</span><span class="booking-header-reference">' + escapeHtml(booking.MFSP_Reference || "-") + '</span></span></h2>',
+    '      <div class="booking-header-team-line"><span>Owner</span><strong>' + escapeHtml(getLookupName(booking.Owner) || "Not assigned") + '</strong><button type="button" class="booking-team-edit" data-edit-booking-team aria-label="Edit trip team" title="Edit trip team"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m15 5 4 4M4 20l5-1L20 8a2.8 2.8 0 0 0-4-4L5 15Z"/></svg></button></div>',
     '      <p class="booking-header-agency-contact-line"><span>' + escapeHtml(getLookupName(booking.Account_Name) || "No agency linked") + '</span><span class="booking-header-agent-inline" aria-label="' + escapeHtml(tripContactLabel) + '"><b aria-hidden="true">|</b><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.5-3 2.4-5 5.5-5s5 2 5.5 5M16 5.5a3 3 0 0 1 0 5.7M17.5 14c1.8.4 3 1.8 3.4 4"/></svg>' + escapeHtml(getLookupName(booking.Contact_Name) || "-") + "</span></p>",
     '      <p class="booking-header-agency-line"><span>' + escapeHtml(booking.MFSP_Reference || "-") + " · " + escapeHtml(getLookupName(booking.Account_Name) || "No agency linked") + '</span><span class="booking-header-agent-inline" aria-label="' + escapeHtml(tripContactLabel) + '"><b aria-hidden="true">|</b><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.5-3 2.4-5 5.5-5s5 2 5.5 5M16 5.5a3 3 0 0 1 0 5.7M17.5 14c1.8.4 3 1.8 3.4 4"/></svg>' + escapeHtml(getLookupName(booking.Contact_Name) || "-") + "</span></p>",
     '  <div class="booking-header-metadata" aria-label="Booking details">',
@@ -1129,7 +1234,7 @@ function buildBookingBrowserOwnerOptions(state) {
 
 function buildBookingBrowserSearchByOptions(selectedValue) {
   const options = [
-    { value: "booking_owner", label: "Booking Owner" },
+    { value: "booking_owner", label: "Owner" },
     { value: "sales_rep", label: "Sales rep" },
     { value: "reservations_rep", label: "Reservations rep" },
     { value: "accounting_rep", label: "Accounting rep" },
@@ -1170,7 +1275,7 @@ function buildBookingBrowserOwnerOptionMarkup(ownerOptions, selectedOwnerId) {
     }
     return left.localeCompare(right);
   });
-  const placeholder = '<option value="">Select owner</option>';
+  const placeholder = '<option value="">All users</option>';
 
   return placeholder + roles.map(function (role) {
     const options = groups[role].sort(function (left, right) {
@@ -1219,9 +1324,8 @@ function buildBookingBrowserStageOptions(bookings, fallbackStages) {
 }
 
 function filterBookingsForBrowser(bookings, state) {
-  if (!state.bookingBrowserFiltersApplied || !state.bookingBrowserOwnerId || !state.bookingBrowserStages.length) {
-    return [];
-  }
+  if (!state.bookingBrowserFiltersApplied) return bookings;
+  if (!state.bookingBrowserStages.length) return [];
 
   var selectedStages = state.bookingBrowserStages.map(function (stage) {
     return normalizeComparableText(stage);
@@ -1256,7 +1360,7 @@ function getBookingBrowserStagesLabel(allStages, selectedStages) {
   }
 
   if (selectedStages.length === 1) {
-    return selectedStages[0];
+    return queueStageLabel(selectedStages[0]);
   }
 
   return selectedStages.length + " stages selected";

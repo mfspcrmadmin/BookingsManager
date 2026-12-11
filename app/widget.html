@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="./styles/booking-shell.css">
     <link rel="stylesheet" href="./styles/prepayment-form.css">
     <link rel="stylesheet" href="./styles/booking-overview.css">
+    <link rel="stylesheet" href="./styles/booking-team.css">
     <link rel="stylesheet" href="./styles/booking-special-handling.css">
     <link rel="stylesheet" href="./styles/booking-tags.css">
     <link rel="stylesheet" href="./styles/booking-financial.css">
@@ -19,6 +20,7 @@
     <link rel="stylesheet" href="./styles/draft-loading.css">
     <link rel="stylesheet" href="./styles/queue-dropdowns.css">
     <link rel="stylesheet" href="./styles/interface-system.css">
+    <link rel="stylesheet" href="./styles/booking-loading.css">
     <link rel="stylesheet" href="./styles/service-travelers.css">
     <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
     <script src="./js/accounting-notes-save.js"></script>
@@ -29,7 +31,7 @@
         <aside id="booking-browser-panel" class="booking-browser card">
           <button id="booking-browser-rail-toggle" class="button tertiary compact booking-browser-rail-toggle" type="button" title="Open booking queue" aria-label="Open booking queue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5.5h14v13H5zM8 9h7M8 13h7"/></svg><span>Bookings</span></button>
           <div class="card-header compact-card-header booking-browser-header">
-            <h2 class="panel-mini-title">Booking Queue</h2>
+            <div class="queue-heading"><h2 class="panel-mini-title">Booking queue</h2><div id="booking-browser-count" class="booking-browser-results-label" aria-live="polite">0 bookings loaded</div></div>
             <div class="booking-browser-header-actions">
               <button id="booking-browser-refresh" class="button tertiary compact icon-button refresh-card-purchases-button" type="button" title="Refresh booking queue" aria-label="Refresh booking queue" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-15.5-6.2L3 8.5"/><path d="M3 3v5.5h5.5"/><path d="M3 12a9 9 0 0 0 15.5 6.2L21 15.5"/><path d="M21 21v-5.5h-5.5"/></svg></button>
               <button id="booking-browser-size-toggle" class="button tertiary compact booking-browser-size-toggle icon-button" type="button" title="Expand booking queue" aria-label="Expand booking queue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M3 3l6 6M16 3h5v5M21 3l-6 6M8 21H3v-5M3 21l6-6M16 21h5v-5M21 21l-6-6"/></svg></button>
@@ -38,9 +40,20 @@
           </div>
 
           <div class="booking-browser-filters">
+            <form class="queue-primary-search" id="queue-primary-search" role="search">
+              <label class="sr-only" for="booking-browser-mfsp">Search bookings by reference or name</label>
+              <button type="submit" class="queue-search-icon" aria-label="Search bookings" title="Search by reference or name"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg></button>
+              <input id="booking-browser-mfsp" type="search" placeholder="Search by reference or name&#8230;" autocomplete="off">
+              <button type="button" class="queue-search-clear" data-queue-clear-search aria-label="Clear search" title="Clear search" hidden>&times;</button>
+            </form>
+            <div class="queue-secondary-wrap">
+            <details class="queue-secondary-filters"><summary aria-controls="queue-filter-fields" aria-expanded="false"><span class="queue-filters-title"><span data-queue-filters-label>Filters</span></span><svg class="queue-filters-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg></summary></details>
+            <button type="button" class="queue-reset-filters" data-queue-reset-filters hidden>Reset</button>
+            </div>
+            <div id="queue-filter-fields" class="queue-filter-fields" role="group" aria-label="Booking filters" hidden>
             <label class="field compact-field booking-browser-filter-field booking-browser-search-by-field">
-              <span>Search by</span>
-              <select id="booking-browser-search-by" aria-label="Search bookings by"></select>
+              <span>Filter by</span>
+              <select id="booking-browser-search-by" aria-label="Filter bookings by"></select>
             </label>
             <label class="field compact-field booking-browser-filter-field booking-browser-owner-field">
               <span>Owner</span>
@@ -53,24 +66,23 @@
                   <button id="booking-browser-stages-toggle" class="button tertiary booking-stage-filter-toggle" type="button" aria-labelledby="booking-browser-stage-label booking-browser-stages-toggle">Select stages</button>
                   <div id="booking-browser-stages-menu" class="booking-stage-filter-menu" hidden></div>
                 </div>
-                <button id="booking-browser-load" class="button tertiary compact booking-browser-load-button" type="button" title="Apply filters" aria-label="Apply filters"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></button>
               </div>
             </div>
-            <p id="queue-filter-summary" class="filter-summary" role="status" aria-live="polite"></p>
+            <button id="booking-browser-load" class="button tertiary compact booking-browser-load-button" type="button">Apply filters</button>
+            </div>
+            <div id="queue-filter-chips" class="queue-filter-chips" aria-label="Active filters"></div>
+            <p id="queue-filter-summary" class="filter-summary sr-only" role="status" aria-live="polite"></p>
           </div>
 
           <div class="table-wrap booking-browser-table-wrap">
-            <div class="queue-table-toolbar">
-              <div id="booking-browser-count" class="booking-browser-results-label" aria-live="polite">Bookings (0)</div>
-              <div id="queue-text-size-controls" class="service-text-size-controls" role="group" aria-label="Booking Queue text size">
-                <span>Text size</span>
-                <button class="button tertiary compact" type="button" data-queue-text="decrease" aria-label="Decrease Booking Queue text size" title="Minimum: 10 px">A−</button>
-                <output aria-live="polite" aria-label="Current Booking Queue text size">12 px</output>
-                <button class="button tertiary compact" type="button" data-queue-text="increase" aria-label="Increase Booking Queue text size" title="Maximum: 20 px">A+</button>
-                <button class="button tertiary compact" type="button" data-queue-text="reset" title="Reset to 12 px" disabled>Reset</button>
-              </div>
+            <div id="queue-text-size-controls" class="queue-text-size-controls" role="group" aria-label="Booking Queue text size">
+              <span>Text size</span><button type="button" class="button tertiary compact" data-queue-text="decrease" aria-label="Decrease Booking Queue text size">A&minus;</button>
+              <output aria-live="polite" aria-label="Current Booking Queue text size">13 px</output>
+              <button type="button" class="button tertiary compact" data-queue-text="increase" aria-label="Increase Booking Queue text size">A+</button>
+              <button type="button" class="button tertiary compact" data-queue-text="reset" aria-label="Reset Booking Queue text size">Reset</button>
             </div>
             <div class="booking-browser-results-scroll">
+              <div id="booking-queue-compact" class="queue-compact-list" role="list" aria-label="Booking Queue"></div>
               <table id="booking-queue-table" class="services-table booking-browser-table">
                 <thead>
                   <tr id="booking-browser-head">
@@ -91,29 +103,23 @@
               </table>
             </div>
           </div>
+          <div id="queue-sidebar-resize" class="queue-sidebar-resize" role="separator" tabindex="0" aria-label="Resize Booking Queue" aria-orientation="vertical" aria-valuemin="320" aria-valuemax="360" aria-valuenow="340"></div>
+          <details id="queue-user-preferences" class="queue-user-preferences"></details>
         </aside>
 
         <section id="booking-main-shell" class="booking-main-shell is-empty-workspace">
-
+          <div id="summary-search-shell" class="summary-search">
+            <div class="search-inline">
+              <input id="booking-search" type="search" placeholder="Search by MFSP Reference or booking name">
+              <button id="load-booking" class="button tertiary compact icon-button workspace-search-action" type="button" title="Load booking" aria-label="Load booking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12M13 7l5 5-5 5"/></svg></button>
+              <button id="clear-booking" class="button tertiary compact icon-button workspace-search-action summary-search-clear" type="button" title="Close booking" aria-label="Close booking" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+            </div>
+          </div>
 
           <section class="booking-active-booking-area">
           <section class="booking-summary booking-summary--workspace">
             <div class="booking-summary-shell">
               <div class="booking-summary-main">
-                <div class="summary-topbar">
-                  <div class="summary-title-block">
-                    <span class="summary-panel-label">Booking workspace</span>
-                  </div>
-
-                  <div id="summary-search-shell" class="summary-search">
-                    <div class="search-inline">
-                      <input id="booking-search" type="search" placeholder="Search by MFSP Reference or booking name">
-                      <button id="load-booking" class="button tertiary compact icon-button workspace-search-action" type="button" title="Load booking" aria-label="Load booking"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h12M13 7l5 5-5 5"/></svg></button>
-                      <button id="clear-booking" class="button tertiary compact icon-button workspace-search-action summary-search-clear" type="button" title="Close booking" aria-label="Close booking" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
-                    </div>
-                  </div>
-                </div>
-
                 <section class="workspace-top-grid">
                   <div id="summary-dashboard" class="workspace-dashboard">
                     <section class="workspace-surface workspace-empty-state workspace-empty-state--loading" aria-live="polite">

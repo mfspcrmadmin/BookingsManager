@@ -1,3 +1,4 @@
+import { bindQueueFilters } from "./booking-queue-filters.js";
 import { mergeCommunicationChanges } from "./communication-edit-merge.js";
 import { simplifyErrorMessage } from "./app-feedback.js";
 import { ensureActiveCreatorReports } from "./creator-booking-reports.js";
@@ -7,6 +8,7 @@ import { createAutomaticNotificationsController, loadBookingCommunications, veri
 import { resolveWidgetRelationship, getWidgetPermissions } from "./widget-permissions.js";
 import { createWorkflowRecovery } from "./workflow-recovery.js";
 import { copyOverviewEmail } from "./booking-overview.js";
+import { openBookingTeamDialog } from "./booking-team.js";
 import { copyBookingUrl } from "./booking-url.js";
 import { loadUserBlueprint, assertUserBlueprintTransition, applyBlueprintTransitionColors, applyBlueprintStageColor } from "./blueprint-permissions.js";
 import { openCardPurchaseManagement, openCardPurchaseDeletion } from "./card-purchase-management.js";
@@ -31,6 +33,7 @@ import { MODULES, SERVICE_TABLE_COLUMNS, SERVICE_TABLE_COLUMNS_STORAGE_KEY } fro
 import {
   buildGroupedRows,
   cacheBookingLookup,
+  updateBookingQueueRecord,
   indexBookings,
   indexSteps,
   loadBookingServicesForBooking,
@@ -353,6 +356,22 @@ function bindEvents() {
     const button = event.target.closest("[data-communication-edit]");
     if (button && state.selectedBooking) openBookingCommunicationEditor(state, button.dataset.communicationEdit, () => renderBookingSummary(elements, state));
   });
+  elements.summaryDashboard.addEventListener("click", event => {
+    if (!event.target.closest("[data-edit-booking-team]") || !state.selectedBooking) return;
+    const bookingId = String(state.selectedBookingId);
+    const requestId = state.bookingWorkspaceRequestId;
+    openBookingTeamDialog({ bookingId,
+      isCurrent: () => String(state.selectedBookingId) === bookingId && state.bookingWorkspaceRequestId === requestId,
+      onSaved: booking => {
+        state.selectedBooking = booking;
+        updateBookingQueueRecord(state, booking);
+        renderBookingWorkspace(elements, state);
+        renderBookingSummary(elements, state);
+        renderBookingBrowserPanel();
+        setNotice(elements, "Trip team updated.");
+      }
+    });
+  });
   elements.summaryViewSpecial?.addEventListener("click", () => setSummaryView("special"));
   document.addEventListener("booking-open-wow", () => {
     void switchTab("booking");
@@ -379,16 +398,44 @@ function bindEvents() {
   }
   elements.summaryBlueprintPanel.addEventListener("click", onWorkspaceActionClick);
   elements.summaryDashboard.addEventListener("click", onWorkspaceActionClick);
+  const queueScroll = elements.bookingBrowserPanel.querySelector(".booking-browser-results-scroll");
+  queueScroll?.addEventListener("scroll", () => {
+    if (queueScroll.scrollHeight - queueScroll.scrollTop - queueScroll.clientHeight < 120) void loadMoreBrowserBookings();
+  }, { passive: true });
+  elements.bookingBrowserPanel.addEventListener("click", event => {
+    if (event.target.closest("[data-queue-more]")) void loadMoreBrowserBookings();
+  });
+  bindQueueFilters(elements, state, onBookingBrowserLoadClick);
+  const resize = document.getElementById("queue-sidebar-resize");
+  if (resize) {
+    const setWidth = width => {
+      const value = Math.max(320, Math.min(360, Math.round(width)));
+      elements.bookingHubShell.style.setProperty("--queue-sidebar-width", value + "px");
+      resize.setAttribute("aria-valuenow", String(value));
+      try { window.localStorage.setItem("bookingsManager.queueSidebarWidth", String(value)); } catch (_) {}
+    };
+    try { setWidth(Number(window.localStorage.getItem("bookingsManager.queueSidebarWidth")) || 340); } catch (_) {}
+    resize.addEventListener("keydown", event => {
+      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      setWidth(event.key === "Home" ? 320 : event.key === "End" ? 360 : Number(resize.getAttribute("aria-valuenow")) + (event.key === "ArrowLeft" ? -5 : 5));
+    });
+    resize.addEventListener("pointerdown", event => {
+      if (event.button !== 0) return;
+      event.preventDefault(); resize.setPointerCapture(event.pointerId);
+      const left = elements.bookingBrowserPanel.getBoundingClientRect().left;
+      const move = e => setWidth(e.clientX - left);
+      const end = () => { resize.removeEventListener("pointermove", move); resize.removeEventListener("pointerup", end); resize.removeEventListener("pointercancel", end); };
+      resize.addEventListener("pointermove", move); resize.addEventListener("pointerup", end); resize.addEventListener("pointercancel", end);
+    });
+  }
   elements.bookingBrowserSearchBy.addEventListener("change", onBookingBrowserSearchByChange);
   elements.bookingBrowserOwner.addEventListener("change", onBookingBrowserOwnerChange);
   elements.bookingBrowserStagesToggle.addEventListener("click", onBookingBrowserStagesToggleClick);
   elements.bookingBrowserStagesMenu.addEventListener("change", onBookingBrowserStagesChange);
-  if (elements.bookingBrowserLoad) {
-    elements.bookingBrowserLoad.addEventListener("click", onBookingBrowserLoadClick);
-  }
   if (elements.bookingBrowserRefresh) {
     elements.bookingBrowserRefresh.addEventListener("click", function () {
-      if (state.bookingBrowserLoading) return;
+      if (state.bookingBrowserLoading || state.bookingBrowserLoadingMore) return;
       if (state.bookingBrowserFiltersApplied) {
         void onBookingBrowserLoadClick({ refresh: true });
       } else {
@@ -979,6 +1026,8 @@ function clearActiveBookingWorkspace() {
   state.collapsedStepIds = {};
   state.cardPurchaseSupportingDocuments = [];
   state.bookingWorkspaceLoadingLabel = "";
+  state.bookingWorkspaceLoadingContext = null;
+  state.bookingWorkspaceLoadingStatus = "";
   onCloseBookingReportDialog();
   onCloseCardPurchaseDialog();
   resetTravelersState();
@@ -1060,8 +1109,7 @@ function onBookingBrowserOwnerChange() {
 }
 
 function onBookingBrowserSearchByChange() {
-  state.bookingBrowserSearchField = elements.bookingBrowserSearchBy.value || "booking_owner";
-  state.bookingBrowserFiltersApplied = false;
+  state.bookingBrowserPendingSearchField = elements.bookingBrowserSearchBy.value || "booking_owner";
   renderBookingBrowserPanel();
 }
 
@@ -1117,18 +1165,31 @@ function onBookingBrowserStagesChange(event) {
 }
 
 function onBookingRailToggleClick() {
+  const search = elements.summarySearchShell;
+  const before = search?.getBoundingClientRect();
   state.bookingRailCollapsed = !state.bookingRailCollapsed;
   renderBookingWorkspace(elements, state);
+  if (before && search.animate && !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    const after = search.getBoundingClientRect();
+    search.getAnimations().forEach(animation => animation.cancel());
+    search.animate([
+      { width: before.width + 'px', transform: 'translate(' + (before.x - after.x) + 'px, ' + (before.y - after.y) + 'px)' },
+      { width: '100%', transform: 'translate(0, 0)' }
+    ], { duration: 260, easing: 'cubic-bezier(.2,.75,.3,1)' });
+  }
 }
 
 async function onBookingBrowserLoadClick(options) {
   const refreshing = Boolean(options && options.refresh);
-  if (state.bookingBrowserLoading) return;
+  if (state.bookingBrowserLoading || state.bookingBrowserLoadingMore) return;
   state.bookingBrowserError = "";
+  if (options && Object.prototype.hasOwnProperty.call(options, "query")) state.bookingBrowserMfsp = String(options.query || "").trim();
   if (!refreshing) {
+    state.bookingBrowserSearchField = state.bookingBrowserPendingSearchField || state.bookingBrowserSearchField;
+    state.bookingBrowserMfsp = String(elements.bookingBrowserMfsp?.value || "").trim();
     state.bookingBrowserOwnerId = String(state.bookingBrowserPendingOwnerId || "").trim();
     state.bookingBrowserStages = mergeUniqueTextValues(state.bookingBrowserPendingStages || []);
-    state.bookingBrowserFiltersApplied = Boolean(state.bookingBrowserOwnerId && state.bookingBrowserStages.length);
+    state.bookingBrowserFiltersApplied = Boolean(state.bookingBrowserStages.length);
   }
   state.bookingBrowserStagesMenuOpen = false;
   renderBookingBrowserPanel();
@@ -1137,9 +1198,12 @@ async function onBookingBrowserLoadClick(options) {
     return;
   }
 
+  state.bookingBrowserCursor = null;
+  state.bookingBrowserMoreError = "";
   state.bookingBrowserLoading = true;
   renderBookingBrowserPanel();
-  setButtonsDisabled(elements, state, true);
+  const lockWorkspace = !state.selectedBooking;
+  if (lockWorkspace) setButtonsDisabled(elements, state, true);
 
   try {
     const records = await loadBookingsForBrowserFilters(
@@ -1154,11 +1218,11 @@ async function onBookingBrowserLoadClick(options) {
       .slice(0, 5)
       .map(summarizeRawBookingDebugRecord);
     state.bookings = normalizedRecords;
+    commitBrowserPage();
     indexBookings(state, normalizedRecords);
     syncBookingBrowserOwnerFilter(normalizedRecords);
     if (!refreshing && !(options && options.preserveLayout)) {
       state.bookingBrowserCollapsed = false;
-      state.bookingBrowserWide = true;
     }
     renderBookingBrowserPanel();
 
@@ -1169,10 +1233,12 @@ async function onBookingBrowserLoadClick(options) {
     setError(elements, state.bookingBrowserError);
   } finally {
     state.initialized = true;
+    if (options?.closeFilters && !state.bookingBrowserError) state.bookingBrowserFiltersOpen = false;
     state.bookingBrowserLoading = false;
     renderBookingBrowserPanel();
     renderBookingWorkspace(elements, state);
-    clearLoading(elements, state);
+    if (lockWorkspace) clearLoading(elements, state);
+    if (options?.closeFilters && !state.bookingBrowserWide && !state.bookingBrowserError) elements.bookingBrowserPanel.querySelector(".queue-secondary-filters summary")?.focus({ preventScroll: true });
   }
 }
 
@@ -1471,10 +1537,12 @@ async function bootstrapBookings(options) {
   state.bookingBrowserError = "";
   state.bookingBrowserLoading = true;
   renderBookingBrowserPanel();
-  setButtonsDisabled(elements, state, true);
+  const lockWorkspace = !state.selectedBooking;
+  if (lockWorkspace) setButtonsDisabled(elements, state, true);
 
   try {
     let records = [];
+    let firstPage;
     const bookingFieldNames = buildBookingListFieldNames(
       state.bookingModuleFieldApiNames,
       state.bookingStageFieldApiName
@@ -1482,9 +1550,9 @@ async function bootstrapBookings(options) {
 
     if (bookingFieldNames.length) {
       try {
-        records = await withTimeout(
-          crmGetAllRecords(MODULES.bookings, 1, 80, {
-            fields: bookingFieldNames.join(",")
+        firstPage = await withTimeout(
+          crmGetAllRecords(MODULES.bookings, 1, 20, {
+            fields: bookingFieldNames.join(","), withPageInfo: true
           }),
           ZOHO_SDK_TIMEOUT_MS,
           "ZOHO.CRM.API.getAllRecords timed out"
@@ -1492,14 +1560,15 @@ async function bootstrapBookings(options) {
       } catch (error) {}
     }
 
-    if (!records.length) {
-      records = await withTimeout(
-        crmGetAllRecords(MODULES.bookings, 1, 80),
+    if (!firstPage) {
+      firstPage = await withTimeout(
+        crmGetAllRecords(MODULES.bookings, 1, 20, { withPageInfo: true }),
         ZOHO_SDK_TIMEOUT_MS,
         "ZOHO.CRM.API.getAllRecords timed out"
       );
     }
 
+    records = firstPage.records;
     state.bookingBrowserRawDebugSamples = records.slice(0, 5).map(summarizeRawBookingDebugRecord);
     records = await hydrateBookingRecordsIfNeeded(records);
     state.bookingBrowserRawDebugSamples = records.slice(0, 5).map(summarizeRawBookingDebugRecord);
@@ -1507,15 +1576,17 @@ async function bootstrapBookings(options) {
     const normalizedRecords = records.map(normalizeBookingCandidate);
 
     state.bookings = normalizedRecords;
+    state.bookingBrowserAllPage = 1;
+    state.bookingBrowserHasMore = firstPage.moreRecords === true || firstPage.moreRecords == null && records.length === 20;
     indexBookings(state, normalizedRecords);
     syncBookingBrowserOwnerFilter(normalizedRecords);
     if (!options || !options.preserveLayout) {
       state.bookingBrowserCollapsed = false;
-      state.bookingBrowserWide = true;
+      state.bookingBrowserWide = false;
     }
     renderBookingBrowserPanel();
 
-    setNotice(elements, "");
+    if (lockWorkspace) setNotice(elements, "");
 
     state.initialized = true;
     renderBookingWorkspace(elements, state);
@@ -1527,7 +1598,7 @@ async function bootstrapBookings(options) {
     state.bookingBrowserLoading = false;
     renderBookingBrowserPanel();
     renderBookingWorkspace(elements, state);
-    clearLoading(elements, state);
+    if (lockWorkspace) clearLoading(elements, state);
   }
 }
 
@@ -1552,7 +1623,7 @@ async function loadBookingsForBrowserFilters(ownerId, stages, searchField) {
   const normalizedOwnerId = String(ownerId || "").trim();
   const normalizedStages = mergeUniqueTextValues(stages || []);
 
-  if (!normalizedOwnerId || !normalizedStages.length) {
+  if (!normalizedStages.length) {
     return [];
   }
 
@@ -1564,40 +1635,78 @@ async function loadBookingsForBrowserFilters(ownerId, stages, searchField) {
     state.bookingModuleFieldApiNames,
     state.bookingStageFieldApiName
   );
-  const escapedOwnerId = escapeCriteriaValue(normalizedOwnerId);
-  const combinedResults = [];
-  state.bookingBrowserQueryDebug = { ownerField: ownerFieldApiName, ownerId: normalizedOwnerId, stageField: stageFieldApiName, stages: normalizedStages.slice(), received: 0 };
-
-  for (var stageIndex = 0; stageIndex < normalizedStages.length; stageIndex += 1) {
-    var escapedStageValue = escapeCriteriaValue(normalizedStages[stageIndex]);
-
-    for (var page = 1; page <= 10; page += 1) {
-      var criteria = buildBookingBrowserSearchCriteria(
-        ownerFieldApiName,
-        escapedOwnerId,
-        stageFieldApiName,
-        escapedStageValue
-      );
-      var pageRecords = await withTimeout(
-        crmSearchRecord(MODULES.bookings, criteria, page, 200),
-        ZOHO_SDK_TIMEOUT_MS,
-        "Booking search timed out"
-      );
-
-      if (!pageRecords.length) {
-        break;
-      }
-
-      combinedResults.push.apply(combinedResults, pageRecords);
-      state.bookingBrowserQueryDebug.received = combinedResults.length;
-
-      if (pageRecords.length < 200) {
-        break;
-      }
+  if (!state.bookingBrowserCursor) {
+    const owner = normalizedOwnerId ? "(" + ownerFieldApiName + ":equals:" + escapeCriteriaValue(normalizedOwnerId) + ")" : "";
+    const groups = [];
+    // Search supports ten criteria: optional user + seven stages + reference/name.
+    for (let i = 0; i < normalizedStages.length; i += 7) {
+      const stages = normalizedStages.slice(i, i + 7).map(stage => "(" + stageFieldApiName + ":equals:" + escapeCriteriaValue(stage) + ")");
+      const stageQuery = stages.reduce((left, right) => "(" + left + "or" + right + ")");
+      let criteria = owner ? "(" + owner + "and" + stageQuery + ")" : stageQuery;
+      if (state.bookingBrowserMfsp) criteria = "(" + criteria + "and((MFSP_Reference:equals:" + escapeCriteriaValue(state.bookingBrowserMfsp) + ")or(Deal_Name:equals:" + escapeCriteriaValue(state.bookingBrowserMfsp) + ")))";
+      groups.push(criteria);
     }
+    state.bookingBrowserCursor = { groups, group: 0, page: 1, buffer: [], moreRecords: false };
+    state.bookingBrowserQueryDebug = { ownerField: ownerFieldApiName, ownerId: normalizedOwnerId, stageField: stageFieldApiName, stages: normalizedStages.slice(), received: 0 };
   }
+  const cursor = { ...state.bookingBrowserCursor, buffer: [...state.bookingBrowserCursor.buffer] };
+  const records = [];
+  async function fetchPage() {
+    if (cursor.page > 100) throw new Error("CRM search limit reached. Narrow the stages or MFSP filter to continue.");
+    const result = await withTimeout(crmSearchRecord(MODULES.bookings, cursor.groups[cursor.group], cursor.page, 20, { withPageInfo: true }), ZOHO_SDK_TIMEOUT_MS, "Booking search timed out");
+    cursor.buffer = result.records;
+    cursor.moreRecords = result.records.length > 0 && result.moreRecords !== false && result.records.length === 20;
+    cursor.unconfirmedMore = cursor.moreRecords && result.moreRecords == null;
+    if (!cursor.moreRecords) { cursor.group += 1; cursor.page = 1; }
+    else cursor.page += 1;
+  }
+  while (records.length < 20) {
+    if (cursor.buffer.length) {
+      const take = Math.min(20 - records.length, cursor.buffer.length);
+      records.push(...cursor.buffer.slice(0, take));
+      cursor.buffer = cursor.buffer.slice(take);
+    } else if (cursor.group < cursor.groups.length) await fetchPage();
+    else break;
+  }
+  // Unqueried stage groups are not evidence of more results. Probe only until
+  // another record exists; retain it for the next batch without losing rows.
+  while (!cursor.buffer.length && (!cursor.moreRecords || cursor.unconfirmedMore) && cursor.group < cursor.groups.length) await fetchPage();
 
-  return dedupeBookings(combinedResults);
+  state.bookingBrowserNextCursor = cursor;
+  return records;
+}
+
+function commitBrowserPage() {
+  state.bookingBrowserCursor = state.bookingBrowserNextCursor;
+  state.bookingBrowserHasMore = Boolean(state.bookingBrowserCursor && (state.bookingBrowserCursor.buffer.length || state.bookingBrowserCursor.moreRecords));
+  if (state.bookingBrowserQueryDebug) state.bookingBrowserQueryDebug.received = state.bookings.length;
+}
+
+async function loadMoreBrowserBookings() {
+  if (state.bookingBrowserLoading || state.bookingBrowserLoadingMore || state.bookingBrowserError || !state.bookingBrowserHasMore) return;
+  state.bookingBrowserLoadingMore = true;
+  state.bookingBrowserMoreError = "";
+  const scroll = elements.bookingBrowserPanel.querySelector(".booking-browser-results-scroll");
+  const top = scroll?.scrollTop || 0;
+  renderBookingBrowserPanel();
+  try {
+    const result = state.bookingBrowserFiltersApplied
+      ? await loadBookingsForBrowserFilters(state.bookingBrowserOwnerId, state.bookingBrowserStages, state.bookingBrowserSearchField)
+      : await crmGetAllRecords(MODULES.bookings, state.bookingBrowserAllPage + 1, 20, { withPageInfo: true });
+    const records = state.bookingBrowserFiltersApplied ? result : result.records;
+    const hydrated = await hydrateBookingRecordsIfNeeded(records);
+    const normalized = hydrated.map(normalizeBookingCandidate);
+    state.bookings = dedupeBookings(state.bookings.concat(normalized));
+    indexBookings(state, state.bookings);
+    if (state.bookingBrowserFiltersApplied) commitBrowserPage();
+    else { state.bookingBrowserAllPage += 1; state.bookingBrowserHasMore = result.moreRecords === true || result.moreRecords == null && records.length === 20; }
+  } catch (error) {
+    state.bookingBrowserMoreError = error.message || "Could not load more bookings.";
+  } finally {
+    state.bookingBrowserLoadingMore = false;
+    renderBookingBrowserPanel();
+    if (scroll) scroll.scrollTop = top;
+  }
 }
 
 async function hydrateBookingStageOptions() {
@@ -1698,6 +1807,7 @@ async function hydrateBookingRecordsIfNeeded(records) {
 }
 
 function syncBookingBrowserOwnerFilter(bookings) {
+  if (state.bookingBrowserFiltersApplied && !state.bookingBrowserOwnerId) return;
   const availableOwners = {};
 
   (state.bookingBrowserOwnerOptions || []).forEach(function (ownerOption) {
@@ -3761,6 +3871,9 @@ function getBookingFromSearch() {
 }
 
 function renderBookingBrowserPanel() {
+  const queueScroll = elements.bookingBrowserPanel?.querySelector(".booking-browser-results-scroll");
+  const scrollTop = queueScroll?.scrollTop || 0;
+  const scrollLeft = queueScroll?.scrollLeft || 0;
   renderBookingBrowser({
     elements: elements,
     state: state,
@@ -3774,6 +3887,10 @@ function renderBookingBrowserPanel() {
       await loadBookingWorkspace(booking.id);
     }
   });
+  if (queueScroll) {
+    queueScroll.scrollTop = scrollTop;
+    queueScroll.scrollLeft = scrollLeft;
+  }
 }
 
 async function onBookingBrowserSync(booking) {
@@ -3804,9 +3921,7 @@ async function onBookingBrowserSync(booking) {
     assertEzusSyncConfirmed(payload);
     const refreshedBooking = await crmGetRecord(MODULES.bookings, bookingId);
     if (refreshedBooking) {
-      const index = state.bookings.findIndex(function (entry) { return String(entry.id) === bookingId; });
-      if (index !== -1) state.bookings[index] = refreshedBooking;
-      cacheBookingLookup(state, refreshedBooking);
+      updateBookingQueueRecord(state, refreshedBooking);
     }
     await refreshSelectedBookingAfterSync(bookingId);
     syncProgress.complete();
@@ -4890,6 +5005,8 @@ async function loadBookingWorkspace(bookingId, options) {
     renderEmailsPanel(elements, state);
     renderTravelersWorkspace();
     state.bookingWorkspaceLoadingLabel = booking ? buildBookingLabel(booking) : String(bookingId);
+    state.bookingWorkspaceLoadingContext = { id: String(bookingId), reference: booking?.MFSP_Reference || "", name: booking?.Deal_Name || "" };
+    state.bookingWorkspaceLoadingStatus = "Preparing your booking…";
     renderBookingWorkspace(elements, state);
     renderBookingSummary(elements, state);
     renderSelectionPanel(elements, state);
@@ -4897,6 +5014,12 @@ async function loadBookingWorkspace(bookingId, options) {
     renderBookingBrowserPanel();
   }
   const requestId = state.bookingWorkspaceRequestId = (state.bookingWorkspaceRequestId || 0) + 1;
+  const loadingStatus = message => {
+    if (!changingBooking || state.bookingWorkspaceRequestId !== requestId) return;
+    state.bookingWorkspaceLoadingStatus = message;
+    const status = elements.summaryDashboard?.querySelector("[data-booking-loading-status]");
+    if (status) status.textContent = message;
+  };
   if (!settings.preserveLoading) showLoading(elements, state, "");
   state.bookingBlueprint = null;
   state.bookingBlueprintLoading = true;
@@ -4920,11 +5043,21 @@ async function loadBookingWorkspace(bookingId, options) {
     const bookingRecord = settings.waitForEzusProject
       ? await loadBookingWithEzusProject(bookingId, () => state.bookingWorkspaceRequestId === requestId, undefined, settings.ezusReferencePrefix)
       : await crmGetRecord(MODULES.bookings, bookingId);
+    if (state.bookingWorkspaceRequestId !== requestId) return;
+    if (!bookingRecord?.id) throw new Error("Booking could not be read.");
+    if (changingBooking) {
+      state.bookingWorkspaceLoadingContext = { id: String(bookingId), reference: bookingRecord.MFSP_Reference || "", name: bookingRecord.Deal_Name || "" };
+      renderBookingWorkspace(elements, state);
+    }
+    loadingStatus(settings.parallelRelatedReads ? "Loading services and itinerary…" : "Loading services…");
     // Opt in only for the post-sync refresh. Both reads are independent;
     // publish neither result until both have succeeded and the request is current.
     const [serviceRecords, stepRecords] = settings.parallelRelatedReads
       ? await Promise.all([loadBookingServicesForBooking(bookingId), loadBookingStepsForBooking(bookingId)])
-      : [await loadBookingServicesForBooking(bookingId), await loadBookingStepsForBooking(bookingId)];
+      : [await loadBookingServicesForBooking(bookingId), await (async () => {
+        loadingStatus("Loading itinerary…");
+        return loadBookingStepsForBooking(bookingId);
+      })()];
     const services = serviceRecords.sort(function (left, right) {
       const leftDate = left.Service_Date || "";
       const rightDate = right.Service_Date || "";
@@ -4946,6 +5079,7 @@ async function loadBookingWorkspace(bookingId, options) {
       return leftDate.localeCompare(rightDate);
     });
 
+    loadingStatus("Loading workflow…");
     const blueprintResult = await bookingBlueprintPromise;
     if (state.bookingWorkspaceRequestId !== requestId) return;
     if (settings.protectPendingEdits) assertEzusSyncEditsSaved(state, elements, bookingId);
@@ -4954,6 +5088,8 @@ async function loadBookingWorkspace(bookingId, options) {
   bookingTasks.reset();
     state.prepaymentsData = null;
     state.selectedBooking = bookingRecord;
+    updateBookingQueueRecord(state, bookingRecord);
+    state.bookingWorkspaceLoadingContext = null;
     state.cardPurchases = [];
     state.cardPurchasesLoading = false;
     state.cardPurchasesLoaded = false;
@@ -5053,7 +5189,10 @@ async function loadBookingWorkspace(bookingId, options) {
   } finally {
     if (state.bookingWorkspaceRequestId === requestId) {
       state.bookingWorkspaceLoadingLabel = "";
+      state.bookingWorkspaceLoadingContext = null;
+      state.bookingWorkspaceLoadingStatus = "";
       renderBookingWorkspace(elements, state);
+      renderBookingBrowserPanel();
       if (!settings.preserveLoading) clearLoading(elements, state);
     }
   }
@@ -5756,9 +5895,7 @@ async function refreshSelectedBookingAfterSync(bookingId, preserveSelection = tr
     }
   }
   if (String(state.selectedBookingId || "") !== String(bookingId) || !state.selectedBooking) return;
-  const index = state.bookings.findIndex(entry => String(entry.id) === String(bookingId));
-  if (index !== -1) state.bookings[index] = state.selectedBooking;
-  cacheBookingLookup(state, state.selectedBooking);
+  updateBookingQueueRecord(state, state.selectedBooking);
   renderBookingBrowserPanel();
 }
 
@@ -6100,15 +6237,18 @@ export async function init() {
     await hydrateCurrentUser();
     await hydrateBookingBrowserOwners();
     loadServiceTextSizeForUser(state);
+    // PageLoad targets were queued before SDK init completed. Finish opening
+    // the requested booking before starting queue-only metadata or list reads.
+    // User relationships above are needed for the booking's permissions.
+    await bookingNavigation.start();
+    await reviewNotesNavigation.start();
+    await prepaymentNavigation.start();
     // Tags are optional: a slow or unavailable catalog must never block Queue.
     initializeBookingTags().catch(function (error) {
       console.warn("[Reservations Manager] Booking tags unavailable:", error && error.message || error);
     });
     await hydrateBookingStageOptions();
     await bootstrapBookingBrowserQueue();
-    await bookingNavigation.start();
-    await reviewNotesNavigation.start();
-    await prepaymentNavigation.start();
     state.zohoInitDebug = Object.assign({}, state.zohoInitDebug, {
       status: "ready"
     });

@@ -121,6 +121,7 @@ export const elements = {
   bookingHubShell: document.getElementById("booking-hub-shell"),
   bookingBrowserPanel: document.getElementById("booking-browser-panel"),
   bookingBrowserSearchBy: document.getElementById("booking-browser-search-by"),
+  bookingBrowserMfsp: document.getElementById("booking-browser-mfsp"),
   bookingBrowserOwner: document.getElementById("booking-browser-owner"),
   bookingBrowserStagesToggle: document.getElementById("booking-browser-stages-toggle"),
   bookingBrowserStagesMenu: document.getElementById("booking-browser-stages-menu"),

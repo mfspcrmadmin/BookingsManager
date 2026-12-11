@@ -33,11 +33,11 @@ test("a task write invalidates an old queue read without losing the new pending 
 test("queue shows task dates and names, excludes completed tasks and escapes titles", () => {
   const c = setup();
   const html = c.queueTaskSummary([{ Subject: '<script>"', Due_Date: "2000-01-01", Owner: { name: "Owner" } }, { Subject: "Done", Status: "Completed", Due_Date: "2000-01-01" }]);
-  assert.match(html, /1 JAN, 00/);
+  assert.match(html, /1 Jan/);
   assert.match(html, /task-date-tag--overdue/);
   assert.match(html, /&lt;script>&quot;/);
   assert.doesNotMatch(html, /Done|<script>/);
-  assert.match(c.queueTaskSummary([]), /0 open/);
+  assert.match(c.queueTaskSummary([]), /No pending tasks/);
 });
 
 test("queue task loading limits concurrency, shares pending reads and retries failures", async () => {
@@ -63,13 +63,13 @@ test("queue task loading limits concurrency, shares pending reads and retries fa
 test("queue cells distinguish failures from zero and ignore removed rows", async () => {
   const c = setup();
   const state = {};
-  const cells = ["1", "2", "3"].map(id => ({ dataset: { queueTasks: id }, isConnected: id !== "3", querySelector: () => null }));
+  const cells = ["1", "2", "3"].map(id => ({ dataset: { queueTasks: id }, isConnected: id !== "3", hasAttribute: () => false, querySelector: () => null }));
   c.observeQueueTaskCells({ querySelectorAll: () => cells }, state, async id => {
     if (id === "2") throw new Error("Denied");
     return [];
   });
   await tick();
-  assert.match(cells[0].innerHTML, /0 open/);
+  assert.match(cells[0].innerHTML, /No pending tasks/);
   assert.equal(state.queueTaskCounts["1"], 0);
   assert.equal(cells[1].textContent, "Tasks unavailable");
   assert.equal(state.queueTaskCounts["2"], undefined);
@@ -90,7 +90,7 @@ test("queue shows two earliest open tasks and puts only the remainder in the pre
   const [visible, preview] = html.split('<template');
   assert.equal((visible.match(/class="queue-task-row"/g) || []).length, 2);
   assert.ok(visible.indexOf('First') < visible.indexOf('Second'));
-  assert.match(visible, /12 OCT, 99/);
+  assert.match(visible, /12 Oct/);
   assert.match(visible, />\+2<\/button>/);
   assert.doesNotMatch(visible, /Third|Undated|Done/);
   assert.match(preview, /Third/);
@@ -128,4 +128,16 @@ test("more tasks preview opens on hover and focus outside the cell and closes cl
   assert.equal(button['aria-expanded'], 'true');
   listeners.blur();
   assert.equal(button['aria-expanded'], 'false');
+});
+
+test("compact task cells stay empty for zero and show only a pending count", async () => {
+  const c = setup();
+  const cells = ["empty", "pending"].map(id => ({ dataset: { queueTasks: id }, isConnected: true,
+    hasAttribute: () => true, querySelector: () => null, classList: { toggle() {} } }));
+  c.observeQueueTaskCells({ querySelectorAll: () => cells }, {}, async id => id === "empty" ? [] : [
+    { Subject: "Review rates", Status: "Not Started" }, { Subject: "Done", Status: "Completed" }
+  ]);
+  await tick();
+  assert.equal(cells[0].textContent, "");
+  assert.equal(cells[1].textContent, "1 pending task");
 });
