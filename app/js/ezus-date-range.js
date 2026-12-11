@@ -93,6 +93,7 @@ export function initializeEzusDateRange(form) {
     if (mode === 'arrival') {
       arrival.value = value;
       if (departure.value && !isEzusDepartureAllowed(value, departure.value)) departure.value = '';
+      mode = 'departure';
     }
     else departure.value = value;
     focusDay = value;

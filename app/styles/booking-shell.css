@@ -4477,3 +4477,6 @@ input.draft-select-checkbox:disabled { opacity: .5; cursor: default; }
 .workflow-recovery-empty > summary > span { margin-left: 8px; color: #718078; font-size: 11px; font-weight: 400; }
 .workflow-recovery-empty > summary:focus-visible { outline: 2px solid #27856b; outline-offset: 3px; border-radius: 3px; }
 .workflow-recovery-empty[open] > .workflow-recovery-heading { margin-top: 8px; }
+
+.ezus-date-confirmation { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-top: .65rem; }
+.ezus-date-confirmation [data-dates-status] { flex: 1 1 180px; font-size: .75rem; color: var(--text-muted, #64748b); }

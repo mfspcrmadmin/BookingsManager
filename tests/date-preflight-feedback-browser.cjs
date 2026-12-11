@@ -52,17 +52,19 @@ const script = file => read('js/' + file).replace(/^import .*;\r?\n/gm, '').repl
       ${script('create-ezus-dialog.js')}
       openCreateEzusDialog({ bookingId: '123', isCurrent: () => true, onContinue: async data => { window.continues++; return saveEzusBookingDetails('123', data, () => {}); } });
     ` });
-    await page.waitForFunction(() => !document.querySelector('.create-ezus-dialog [type=submit]').disabled);
-    await page.locator('.create-ezus-dialog [type=submit]').click();
+    await page.waitForFunction(() => !document.querySelector('[data-confirm-dates]').disabled);
+    assert.equal(await page.locator('.create-ezus-dialog [type=submit]').isDisabled(), true);
+    await page.locator('[data-confirm-dates]').click();
     assert.equal(await page.evaluate(() => window.continues), 0);
     assert.equal(await page.evaluate(() => window.saves), 0);
     assert.match(await page.locator('[data-error]').innerText(), /Enter the arrival date/);
     await page.locator('[name=Arrival_Date]').fill('2027-04-27');
+    await page.locator('[data-confirm-dates]').click();
     await page.locator('.create-ezus-dialog [type=submit]').click();
     await page.waitForFunction(() => window.saves === 1 && !document.querySelector('.create-ezus-dialog fieldset').hidden);
     assert.equal(await page.locator('[name=Arrival_Date]').getAttribute('aria-invalid'), 'true');
-    assert.equal(await page.locator('.create-ezus-dialog [type=submit]').isEnabled(), true);
-    assert.equal(await page.locator('[data-error-title]').innerText(), 'Complete the booking dates');
+    assert.equal(await page.locator('.create-ezus-dialog [type=submit]').isEnabled(), false);
+    assert.equal(await page.locator('[data-error-title]').innerText(), 'CRM did not retain the dates');
     assert.doesNotMatch(await page.locator('[data-error]').innerText(), /YYYY-MM-DD|Pending operations/);
     await page.close();
     console.log('Passed: recovery buttons fit at 1280/520/320px; missing and unpersisted dates keep creation in the editable form. No screenshots or preview files generated.');

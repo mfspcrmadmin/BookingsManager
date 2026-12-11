@@ -209,7 +209,7 @@ test("dialog prefills CRM values and Close performs no save or transition", asyn
   assert.equal(fields.Arrival_Date.value, "12/07/2026");
   assert.equal(fields.Departure_Date.value, "20/07/2026");
   assert.equal(fields.Travellers_Number.value, values.Travellers_Number);
-  assert.equal(controls['[type="submit"]'].disabled, false);
+  assert.equal(controls['[type="submit"]'].disabled, true);
   assert.match(dialog.innerHTML, />Cancel<\/button>/);
   assert.match(dialog.innerHTML, />Create project<\/button>/);
   controls['[data-close]'].onclick();
@@ -233,6 +233,7 @@ async function resultDialog(onContinue) {
   });
   context.openCreateEzusDialog({ bookingId: "booking", isCurrent: () => true, onContinue });
   await new Promise(resolve => setImmediate(resolve));
+  controls['[data-confirm-dates]'].onclick();
   return { context, dialog, controls, fields, listeners, submit: () => listeners.submit({ preventDefault() {} }) };
 }
 
@@ -398,7 +399,7 @@ test("a successful save acknowledgement cannot create a project when CRM did not
     const { context, fixture, calls } = setup();
     fixture.persistUpdates = false;
     fixture.booking = { id: 'booking', ...persisted };
-    await assert.rejects(context.saveEzusBookingDetails('booking', values, () => {}), error => error.stage === 'validate_dates' && error.requires_input === true);
+    await assert.rejects(context.saveEzusBookingDetails('booking', values, () => {}), error => error.stage === 'persist_dates' && error.requires_input === true);
     assert.equal(calls.filter(call => call[0] === 'update').length, 1);
     assert.equal(calls.filter(call => call[0] === 'read' && call[1] === 'Deals').length, 1);
   }
@@ -410,7 +411,7 @@ test("a persisted-date validation error restores the editable creation form and 
   assert.equal(f.controls.fieldset.hidden, false);
   assert.equal(f.controls.fieldset.disabled, false);
   assert.equal(f.controls['[type="submit"]'].hidden, false);
-  assert.equal(f.controls['[type="submit"]'].disabled, false);
+  assert.equal(f.controls['[type="submit"]'].disabled, true);
   assert.equal(f.controls['[data-spinner]'].hidden, true);
   assert.equal(f.fields.Arrival_Date['aria-invalid'], 'true');
   assert.equal(f.controls['[data-error-title]'].textContent, 'Complete the booking dates');
@@ -559,3 +560,21 @@ test("April 9-12 2027 is four days and compact text preserves day/month order", 
   assert.equal(payload.Departure_Date, '2027-04-12');
   assert.throws(() => context.validateBookingDates({Arrival_Date:context.bookingDateFromText('31042027'), Departure_Date}), /valid arrival/);
 });
+
+ test("confirmation gates creation and rejects a date changed without an input event", async () => {
+  let calls = 0;
+  const f = await resultDialog(async () => { calls++; });
+  f.fields.Arrival_Date.value = '27/05/2027';
+  f.fields.Departure_Date.value = '04/06/2027';
+  await f.submit();
+  assert.equal(calls, 0);
+  assert.equal(f.controls['[type="submit"]'].disabled, true);
+  f.controls['[data-confirm-dates]'].onclick();
+  assert.equal(f.controls['[type="submit"]'].disabled, false);
+  assert.match(f.controls['[data-dates-status]'].textContent, /9 days/);
+  f.fields.Departure_Date.value = '31/02/2027';
+  f.controls['[data-confirm-dates]'].onclick();
+  assert.equal(f.controls['[type="submit"]'].disabled, true);
+  assert.equal(f.fields.Departure_Date['aria-invalid'], 'true');
+  assert.equal(calls, 0);
+ });
