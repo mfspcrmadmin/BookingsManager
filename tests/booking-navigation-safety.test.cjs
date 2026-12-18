@@ -68,12 +68,14 @@ test("changing and closing a booking preserve pending edits and explain how to c
     if (kind === "saving") c.state.serviceStatusSaving = true;
     if (kind === "communication") c.state.communicationInlineEdit = true;
     if (kind === "tasks") c.bookingTasks.hasPendingChanges = () => true;
+    c.state.bookingBrowserSmallQueueOpen = true;
     c.elements.bookingSearch.value = "B";
     assert.equal(await c.loadBookingWorkspace("B"), false);
     assert.equal(await c.loadBookingWorkspace("A"), false);
     c.onClearBookingClick();
     assert.equal(c.state.selectedBookingId, "A");
     assert.equal(c.state.bookingWorkspaceRequestId, 1);
+    assert.equal(c.state.bookingBrowserSmallQueueOpen, true);
     assert.equal(c.elements.bookingSearch.value, "A");
     assert.equal(errors.length, 3);
     assert.match(errors[0], /Save or cancel/);

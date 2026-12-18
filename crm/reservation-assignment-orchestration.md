@@ -62,3 +62,32 @@ El bloque de notificaciones se compar? con la fuente previa y permanece id?ntico
 Validaci?n: compilaci?n de Zoho, comparaci?n de tokens con la fuente publicada y 14 contratos simulados con esa fuente en memoria (tres transiciones, errores, respuesta parcial/perdida, identidad ajena, fallo previo a escrituras, continuidad por fases, operaci?n completada y compatibilidad hist?rica). Runner tests/assignment-simple-sync.contract.cjs, sin fuentes Deluge locales. Pasaron 106 pruebas locales de Blueprint, workflow recovery y sincronizaci?n directa. No se ejecut? una transici?n, importaci?n o notificaci?n real para probar publicaci?n. La aceptaci?n en uso y el ahorro medido siguen pendientes.
 
 El cambio de esta entrega es de servidor: no requiere publicar otro widget. No se guardaron fuentes remotas, ZIPs, capturas ni previews. Los cambios de frontend de entregas anteriores siguen pendientes de publicaci?n por separado.
+
+
+## Widget simplification - 2026-12-18 (local, not deployed)
+
+The widget Assign Reservation path now saves Reservation_Rep, then submits
+Reservation_Rep and Owner in the native Blueprint transition that changes Stage.
+It no longer invokes assignment_start, external owner/stage updates, full Ezus
+imports or notifications. Other transitions and historical recovery are unchanged.
+The published transition 616617000174737001 was reread: actions remain null.
+Published wmc_assignmentrun and bp_assign_reservation were read for diagnosis;
+no remote functions were changed or executed. The native Owner field submission
+still requires live CRM acceptance after widget deployment. Local mocked tests
+verify the request and absence of follow-up calls, not deployed CRM behavior.
+
+
+### Guest relations derived from Reservations - 2026-12-18 (local)
+
+Both widget transitions submitting Reservation_Rep and Edit trip team now derive
+Guest_Relations_Rep from the unique active Reservations/Sales-Reservations entry
+matched by User_Relationships.User_ID. Missing Guest relations mappings clear the
+old assignment; missing, ambiguous or malformed representative relationships stop
+the save. The team editor preserves Guest relations when Reservations is unchanged.
+Sales continues to supply Accounting and 24h only. The assignment pre-save uses an
+empty workflow trigger list and writes both representatives together; the native
+transition also receives both fields. No external synchronization was reintroduced.
+Current field metadata confirms both Guest_Relations_Rep fields are user lookups.
+Deals.Guest_Relations_Rep is read-only for several operational profiles; actual
+SDK write acceptance for those profiles remains unverified. No permissions,
+remote functions or CRM bookings were modified during this change.

@@ -59,7 +59,7 @@ test("Assign Reservation requires a selected user and sends its lookup with the 
     fields[0].pick_list_values = [{ actual_value: "616617000000365001" }];
     const data = f.context.collectBlueprintTransitionData(fields, form);
     await f.context.executeBlueprintTransition(action, data);
-    assert.deepEqual(JSON.parse(f.calls.at(-1)[1].transitionDataJson), { Reservation_Rep: { id: "616617000000365001" } });
+    assert.deepEqual(JSON.parse(f.calls.at(-1)[1].transitionDataJson), { Reservation_Rep: { id: "616617000000365001" }, Guest_Relations_Rep: { id: "987" } });
   }
   const count = f.calls.length;
   await assert.rejects(f.context.executeBlueprintTransition(action, {}), /Select a Reservation Rep/);
@@ -77,7 +77,7 @@ test("Assign Reservation waits for CRM save before Blueprint and preserves the b
   const action = { ...transition, name: "Assign Reservation" };
   const execution = f.context.executeBlueprintTransition(action, { Reservation_Rep: { id: "616617000000365001" } });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(writes, [{ module: "Deals", payload: { id: f.state.selectedBookingId, Reservation_Rep: { id: "616617000000365001" } } }]);
+  assert.deepEqual(writes, [{ module: "Deals", payload: { id: f.state.selectedBookingId, Reservation_Rep: { id: "616617000000365001" }, Guest_Relations_Rep: { id: "987" } } }]);
   assert.equal(f.calls.length, 0);
   finishSave({ code: "SUCCESS", status: "success" });
   await execution;
@@ -136,6 +136,8 @@ function setup(respond = () => sdkResponse(ok)) {
   const calls = [], refreshes = [], logs = [], notices = [], errors = [], dialogs = [], workdriveDialogs = [];
   const state = { currentUserId: "616617000000000001", currentUserEmail: "rep@example.com", currentUserName: "Reservation Rep", selectedBookingId: "616617000166482045", bookingBlueprint: { processInfo, transitions: [transition] } };
   const context = vm.createContext({
+    loadTeamRelationships: async () => [],
+    resolveReservationGuestRelations: () => ({ id: "987" }),
     document: {
       body: { appendChild() {} },
       createElement() { return { setAttribute() {}, addEventListener() {}, showModal() {}, close() {}, remove() {} }; }
@@ -233,7 +235,7 @@ for (const name of ["New Booking Won", "Auto-Assign Booking Won"]) {
       form.elements.Final_Commission.value = amount;
       const data = f.context.collectBlueprintTransitionData(fields, form);
       await f.context.executeBlueprintTransition(won, data);
-      assert.deepEqual(JSON.parse(f.calls.at(-1)[1].transitionDataJson), { Final_Commission: Number(amount), ...(name.startsWith("Auto") ? { Reservation_Rep: { id: "616617000000365001" } } : {}) });
+      assert.deepEqual(JSON.parse(f.calls.at(-1)[1].transitionDataJson), { Final_Commission: Number(amount), ...(name.startsWith("Auto") ? { Reservation_Rep: { id: "616617000000365001" }, Guest_Relations_Rep: { id: "987" } } : {}) });
     }
     form.elements.Agent_Commission_Details.value = "Agreed with agent";
     const data = f.context.collectBlueprintTransitionData(fields, form);
@@ -362,7 +364,7 @@ for (const name of ["Auto Assign", "Auto-Assign Booking Won"]) {
     };
     assert.ok(!f.context.getBlueprintTransitionFields(action).some(field => field.api_name === "Reservation_Rep"));
     await f.context.executeBlueprintTransition(action, { Reservation_Rep: { id: "wrong" }, Final_Commission: 25 });
-    assert.deepEqual(JSON.parse(f.calls[0][1].transitionDataJson), { Reservation_Rep: { id: "616617000000365001" }, Final_Commission: 25 });
+    assert.deepEqual(JSON.parse(f.calls[0][1].transitionDataJson), { Reservation_Rep: { id: "616617000000365001" }, Guest_Relations_Rep: { id: "987" }, Final_Commission: 25 });
   });
 }
 
@@ -424,3 +426,24 @@ for (const name of ["New Booking Won", "Auto-Assign Booking Won", "Autoassign"])
     }
   });
 }
+
+test("reservation assignment resolves the current directory and saves Guest relations with Reservations", async () => {
+  const f = setup();
+  const directory = vm.createContext({});
+  vm.runInContext(read("booking-team.js").replace(/^import .*;\r?\n/gm, "").replace(/^export /gm, ""), directory);
+  f.context.resolveReservationGuestRelations = directory.resolveReservationGuestRelations;
+  f.context.loadTeamRelationships = async () => [{ User_ID: "123", Role: "Reservations Rep", Status: "Active", Guest_Relations_Rep: { id: "456" } }];
+  let saved;
+  f.context.crmUpdateRecord = async (_, payload, options) => { saved = JSON.parse(JSON.stringify(payload)); assert.equal(options.trigger.length, 0); return { code: "SUCCESS" }; };
+  await f.context.executeBlueprintTransition({ ...transition, name: "Assign Reservation" }, { Reservation_Rep: { id: "123" } });
+  assert.deepEqual(saved, { id: f.state.selectedBookingId, Reservation_Rep: { id: "123" }, Guest_Relations_Rep: { id: "456" } });
+  assert.deepEqual(JSON.parse(f.calls[0][1].transitionDataJson).Guest_Relations_Rep, { id: "456" });
+});
+test("a directory failure stops reservation assignment before any writes", async () => {
+  const f = setup();
+  let writes = 0;
+  f.context.loadTeamRelationships = async () => { throw new Error("Directory unavailable"); };
+  f.context.crmUpdateRecord = async () => { writes++; };
+  await assert.rejects(f.context.executeBlueprintTransition({ ...transition, name: "Assign Reservation" }, { Reservation_Rep: { id: "123" } }), /Directory unavailable/);
+  assert.equal(writes, 0); assert.equal(f.calls.length, 0);
+});

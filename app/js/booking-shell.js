@@ -592,9 +592,20 @@ function getBookingBrowserStageColor(stage) {
   return colors[displayStageAliases[normalizedStage]] || "";
 }
 
+export function isSmallBookingViewport() {
+  return Boolean(window.matchMedia?.("(max-width: 1080px)").matches);
+}
+
+export function isBookingQueueCollapsed(state) {
+  return Boolean(state.bookingBrowserCollapsed || (isSmallBookingViewport() &&
+    (state.selectedBookingId || state.bookingWorkspaceLoadingLabel) &&
+    !state.bookingBrowserSmallQueueOpen && !state.bookingBrowserWide));
+}
+
 function applyBookingBrowserLayoutState(elements, state) {
   var isWide = Boolean(state.bookingBrowserWide);
-  var isCollapsed = Boolean(state.bookingBrowserCollapsed);
+  var isCollapsed = isBookingQueueCollapsed(state);
+  const queueHadFocus = elements.bookingBrowserPanel?.contains(document.activeElement);
 
   if (elements.bookingHubShell) {
     elements.bookingHubShell.classList.toggle("is-browser-collapsed", isCollapsed);
@@ -631,6 +642,12 @@ function applyBookingBrowserLayoutState(elements, state) {
     elements.bookingBrowserRailToggle.setAttribute("aria-label", "Open booking queue");
     elements.bookingBrowserRailToggle.setAttribute("title", "Open booking queue");
     elements.bookingBrowserRailToggle.hidden = !isCollapsed;
+    elements.bookingBrowserRailToggle.setAttribute("aria-expanded", String(!isCollapsed));
+  }
+  if (isCollapsed && isSmallBookingViewport() && queueHadFocus &&
+      document.activeElement !== elements.bookingBrowserRailToggle) {
+    elements.bookingMainShell?.focus({ preventScroll: true });
+    elements.bookingHubShell?.scrollIntoView({ block: "start" });
   }
 }
 

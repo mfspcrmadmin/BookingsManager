@@ -100,7 +100,15 @@ export async function executeNativeBlueprint(args, crm = globalThis.ZOHO?.CRM, o
         synchronization_failed: true, transition_completed: false, sync_error: error.message };
     }
   }
-  data.Notes = [data.Notes, `Widget action requested by: ${user.name} <${user.email}>; CRM user ID: ${user.id}; Transition: ${transition.name} (${transition.id}).`].filter(Boolean).join("\n\n");
+  const reservationAssignment = args.moduleApiName === "Deals" && /^Assign Reservation$/i.test(transition.name || "");
+  if (reservationAssignment) {
+    const repId = String(data.Reservation_Rep?.id || "").trim();
+    if (!/^\d+$/.test(repId)) return fail("Select a reservation representative.");
+    // CRM applies ownership in the native transition, preserving the acting
+    // user's permission until the status change. No external follow-up is needed.
+    data.Owner = { id: repId };
+  }
+  if (!reservationAssignment) data.Notes = [data.Notes, `Widget action requested by: ${user.name} <${user.email}>; CRM user ID: ${user.id}; Transition: ${transition.name} (${transition.id}).`].filter(Boolean).join("\n\n");
   // Preparations can take time. Recheck immediately before the only mutation.
   let gate;
   try { gate = await read(); }
@@ -148,17 +156,8 @@ export async function executeNativeBlueprint(args, crm = globalThis.ZOHO?.CRM, o
   }
   const success = result?.status === "success" && String(result?.code || "SUCCESS").toUpperCase() === "SUCCESS";
   const payload = { success, result, message: result?.message || "CRM did not confirm the transition." };
-  if (success && !/partially/i.test(result.message || "") && args.moduleApiName === "Deals" && /^Assign Reservation$/i.test(transition.name || "")) {
+  if (success && !/partially/i.test(result.message || "") && reservationAssignment) {
     payload.transition_completed = true;
-    try {
-      const output = await executeWorkflowOperation(crm, { action: "assignment_start", bookingId: String(args.recordId) });
-      payload.reservation_assignment = output;
-      if (output?.error !== false) throw new Error(output?.message || "CRM did not confirm the reservation assignment follow-up.");
-    } catch (error) {
-      payload.success = false;
-      if (error.recovery) payload.reservation_assignment = error.recovery;
-      payload.message = "The transition completed, but its assignment follow-up needs review. " + error.message;
-    }
   }
   return payload;
 }

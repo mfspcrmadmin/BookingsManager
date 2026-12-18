@@ -31,7 +31,9 @@ test("switching closes the old booking immediately and only the latest request f
   vm.runInContext(fs.readFileSync(require("node:path").join(__dirname, "../app/js/ezus-sync-guard.js"), "utf8").replace(/^export /gm, ""), context);
   vm.runInContext(extract("function clearActiveBookingWorkspace()", "function setSummaryView") +
     extract("async function loadBookingWorkspace(", "async function onWorkspaceActionClick"), context);
+  state.bookingBrowserSmallQueueOpen = true;
   const next = context.loadBookingWorkspace("next");
+  assert.equal(state.bookingBrowserSmallQueueOpen, false);
   assert.equal(state.activeTab, "services");
   assert.equal(state.activePaymentTab, "travelers");
   assert.equal(state.cardPurchases.length, 0);

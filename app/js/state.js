@@ -41,6 +41,7 @@ export const state = {
   bookingBrowserQueryDebug: null,
   bookingBrowserWide: false,
   bookingBrowserCollapsed: false,
+  bookingBrowserSmallQueueOpen: false,
   bookingRailCollapsed: false,
   currentUserDebugSource: "",
   currentUserDebugReaders: [],

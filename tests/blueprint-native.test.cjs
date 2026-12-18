@@ -53,17 +53,30 @@ test('lost native response does not retry through OAuth', async () => {
   assert.equal(result.success, false); assert.equal(result.transition_outcome_unknown, true);
   assert.equal(f.functions.length, 0);
 });
-test('reservation follow-up failure preserves completed transition status', async () => {
+test('reservation assignment submits owner and representative with the native status change and no follow-up', async () => {
   const f = setup('Assign Reservation');
-  f.crm.FUNCTIONS.execute = async () => ({ details: { output: '{"error":true,"message":"Desk failed"}' } });
-  const result = await ctx.executeNativeBlueprint(args, f.crm);
-  assert.equal(result.success, false); assert.equal(result.transition_completed, true);
-  assert.match(result.message, /Desk failed/); assert.equal(f.writes.length, 1);
+  const request = { ...args, transitionDataJson: JSON.stringify({ Reservation_Rep: { id: '789' }, Guest_Relations_Rep: { id: '999' } }) };
+  const result = await ctx.executeNativeBlueprint(request, f.crm);
+  assert.equal(result.success, true);
+  assert.equal(result.transition_completed, true);
+  assert.equal(f.writes.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.writes[0].BlueprintData.blueprint[0].data)), {
+    Reservation_Rep: { id: '789' }, Guest_Relations_Rep: { id: '999' }, Owner: { id: '789' }
+  });
+  assert.equal(f.functions.length, 0);
+});
+test('reservation assignment requires a representative before writing', async () => {
+  const f = setup('Assign Reservation');
+  assert.equal((await ctx.executeNativeBlueprint(args, f.crm)).success, false);
+  assert.equal(f.writes.length, 0);
+  assert.equal(f.functions.length, 0);
 });
 test('partial transition never executes assignment follow-up', async () => {
   const f = setup('Assign Reservation');
   f.crm.API.updateBluePrint = async () => ({ status: 'success', message: 'transition saved partially' });
-  assert.equal((await ctx.executeNativeBlueprint(args, f.crm)).success, true);
+  const result = await ctx.executeNativeBlueprint({ ...args, transitionDataJson: '{"Reservation_Rep":{"id":"789"}}' }, f.crm);
+  assert.equal(result.success, true);
+  assert.equal(result.transition_completed, undefined);
   assert.equal(f.functions.length, 0);
 });
 // A stateful CRM boundary models persisted receipts across widget retries.

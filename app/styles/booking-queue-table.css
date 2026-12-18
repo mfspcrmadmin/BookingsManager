@@ -173,3 +173,46 @@
 .user-background-custom input:focus-visible { outline: 2px solid #27856b; outline-offset: 2px; }
 
 .queue-user-preferences.is-closing > summary > span { transform: rotate(0deg); }
+
+/* A single-column workspace must not start below a full-height queue. */
+@media (max-width: 1080px) {
+  .booking-hub-shell,
+  .booking-hub-shell.is-browser-collapsed { grid-template-columns: minmax(0, 1fr); }
+  #booking-browser-panel:not(.is-wide) {
+    position: relative;
+    height: min(65dvh, 560px);
+    min-height: 240px;
+    max-height: none;
+  }
+  #booking-browser-panel.is-collapsed {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    height: 48px;
+    min-height: 48px;
+    padding: 4px;
+    transform: none;
+  }
+  #booking-browser-panel.is-collapsed > :not(.booking-browser-rail-toggle) { display: none; }
+  #booking-browser-panel.is-collapsed .booking-browser-rail-toggle {
+    position: static;
+    width: 100%;
+    height: 38px;
+    padding: 6px 12px;
+    flex-direction: row;
+    justify-content: flex-start;
+    border-radius: 8px;
+    box-shadow: none;
+    transform: none;
+  }
+  #booking-browser-panel.is-collapsed .booking-browser-rail-toggle span {
+    writing-mode: horizontal-tb;
+    transform: none;
+    font-size: 13px;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+  #booking-browser-panel .queue-sidebar-resize { display: none; }
+  #booking-main-shell { scroll-margin-top: 60px; }
+  #booking-main-shell:focus { outline: none; }
+}

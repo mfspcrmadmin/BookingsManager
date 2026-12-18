@@ -28,7 +28,7 @@ export function renderBookingFinancial(booking, grossMargin, netMargin, now = ne
   const date = calendarDate(booking.Balance_due_date);
   const dueDate = date ? '<time datetime="' + booking.Balance_due_date + '">' + escapeHtml(new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(date)) + '</time>' : '—';
   const overdue = isFinancialOverdue(booking, now) ? '<span class="financial-status">Overdue</span>' : '';
-  return '<section class="booking-financial summary-section" aria-labelledby="financial-snapshot-title"><div class="summary-section-header"><h2 id="financial-snapshot-title">Financial snapshot</h2></div><div class="financial-cards">' +
+  return '<section class="booking-financial summary-section" aria-labelledby="financial-snapshot-title"><div class="summary-section-header"><h2 id="financial-snapshot-title">Financial snapshot</h2><button type="button" class="button tertiary compact" data-trip-breakdown>Trip breakdown</button></div><div class="financial-cards">' +
     '<section class="financial-card"><h3>Revenue</h3><dl class="financial-headline financial-pair">' + metric("Net Margin", netMargin, true, true) + metric("Gross Margin", grossMargin, true) + '</dl><dl class="financial-details financial-pair">' +
     metric("Sales Price", booking.Sales_Price_inc_Taxes) + metric("Purchase Price", booking.Purchase_Price_inc_Taxes) + '</dl></section>' +
     '<section class="financial-card"><h3>Payments</h3><dl class="financial-headline">' + metric("Balance Amount", booking.Balance_Amount, false, true, overdue) +

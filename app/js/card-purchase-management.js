@@ -48,10 +48,11 @@ export async function openCardPurchaseDeletion(elements, state, recordId, onDele
   const record = await getEditableRecord(state, bookingId, recordId);
   if (String(state.selectedBookingId) !== bookingId || document.querySelector(".card-purchase-management-dialog")) return;
   const dialog = document.createElement("dialog");
-  dialog.className = "booking-prepayment-details prepayment-management-dialog card-purchase-management-dialog";
+  dialog.className = "booking-prepayment-details prepayment-management-dialog card-purchase-management-dialog card-purchase-delete-dialog";
   dialog.setAttribute("data-edit-resource", MODULES.cardPurchases + ":" + recordId);
   dialog.setAttribute("aria-label", "Delete card transaction");
-  dialog.innerHTML = '<form><header class="prepayment-edit-header"><div><h3>Delete card transaction</h3><p class="prepayment-edit-reference">' + escapeHtml(record.Name || record.id) + '</p></div><button type="button" class="prepayment-edit-close" data-dismiss aria-label="Close dialog">&times;</button></header><p>Delete this card transaction permanently? This action cannot be undone.</p><p data-feedback role="status"></p><footer><button type="button" class="button tertiary" data-cancel>Cancel</button><button type="submit" class="button danger">Delete card transaction</button></footer></form>';
+  dialog.setAttribute("aria-describedby", "card-purchase-delete-description");
+  dialog.innerHTML = '<form><header class="prepayment-edit-header"><span class="card-purchase-delete-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg></span><div><h3>Delete card transaction?</h3><p class="card-purchase-delete-subtitle">Permanently remove this transaction</p></div><button type="button" class="prepayment-edit-close" data-dismiss aria-label="Close dialog">&times;</button></header><div class="card-purchase-delete-body"><div class="card-purchase-delete-record"><span>Card transaction</span><strong>' + escapeHtml(record.Name || record.id) + '</strong></div><p id="card-purchase-delete-description">Delete this card transaction permanently? <strong>This action cannot be undone.</strong></p></div><p data-feedback role="status"></p><footer><button type="button" class="button tertiary" data-cancel autofocus>Cancel</button><button type="submit" class="button danger">Delete transaction</button></footer></form>';
   const form = dialog.querySelector("form"), feedback = dialog.querySelector("[data-feedback]");
   const submit = form.querySelector('[type="submit"]'), previousFocus = document.activeElement;
   let busy = false;
@@ -64,14 +65,26 @@ export async function openCardPurchaseDeletion(elements, state, recordId, onDele
     event.preventDefault();
     if (busy) return;
     busy = true; submit.disabled = true;
+    submit.textContent = "Deleting...";
+    dialog.querySelector("[data-cancel]").disabled = true;
+    dialog.querySelector("[data-dismiss]").disabled = true;
+    submit.setAttribute?.("aria-busy", "true");
+    feedback.dataset && (feedback.dataset.kind = "loading");
     feedback.textContent = "Deleting card transaction…";
     try {
       // Read CRM again after confirmation; the accounting state may have changed.
       await deleteCardPurchase(state, bookingId, recordId, record.Modified_Time);
     } catch (error) {
+      feedback.dataset && (feedback.dataset.kind = "error");
       feedback.textContent = simplifyErrorMessage(error.message || "Something went wrong. Check the current record before trying again.");
       return;
-    } finally { busy = false; submit.disabled = false; }
+    } finally {
+      busy = false; submit.disabled = false;
+      submit.textContent = "Delete transaction";
+      submit.removeAttribute?.("aria-busy");
+      dialog.querySelector("[data-cancel]").disabled = false;
+      dialog.querySelector("[data-dismiss]").disabled = false;
+    }
     dialog.close();
     showFeedback("Card transaction deleted.", "success");
     if (String(state.selectedBookingId) === bookingId && onDeleted) await onDeleted();

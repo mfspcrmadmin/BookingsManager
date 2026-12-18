@@ -1,4 +1,5 @@
 import { bindQueueFilters } from "./booking-queue-filters.js";
+import { openTripBreakdown } from "./trip-breakdown.js";
 import { mergeCommunicationChanges } from "./communication-edit-merge.js";
 import { simplifyErrorMessage } from "./app-feedback.js";
 import { ensureActiveCreatorReports } from "./creator-booking-reports.js";
@@ -8,7 +9,7 @@ import { createAutomaticNotificationsController, loadBookingCommunications, veri
 import { resolveWidgetRelationship, getWidgetPermissions } from "./widget-permissions.js";
 import { createWorkflowRecovery } from "./workflow-recovery.js";
 import { copyOverviewEmail } from "./booking-overview.js";
-import { openBookingTeamDialog } from "./booking-team.js";
+import { openBookingTeamDialog, loadTeamRelationships, resolveReservationGuestRelations } from "./booking-team.js";
 import { copyBookingUrl } from "./booking-url.js";
 import { loadUserBlueprint, assertUserBlueprintTransition, applyBlueprintTransitionColors, applyBlueprintStageColor } from "./blueprint-permissions.js";
 import { openCardPurchaseManagement, openCardPurchaseDeletion } from "./card-purchase-management.js";
@@ -42,6 +43,8 @@ import {
 } from "./data.js";
 import {
   renderBookingBrowser,
+  isSmallBookingViewport,
+  isBookingQueueCollapsed,
   renderBookingSummary,
   renderBookingWorkspace
 } from "./booking-shell.js";
@@ -196,6 +199,11 @@ const AXUS_ITINERARY_SYNC_ATTEMPTS = 20;
 const AXUS_ITINERARY_SYNC_INTERVAL_MS = 1500;
 
 function bindEvents() {
+  // Both summary surfaces can render the financial view; delegate across redraws.
+  document.addEventListener("click", event => {
+    const trigger = event.target.closest("[data-trip-breakdown]");
+    if (trigger && state.selectedBooking) void openTripBreakdown({ state, trigger });
+  });
   elements.quickAccessWorkdriveCreate?.addEventListener("click", openBookingWorkdriveCreation);
   initializePrepayments(elements, state, function () {
     state.activePaymentTab = "prepayments";
@@ -1120,6 +1128,21 @@ function onBookingBrowserSizeToggleClick() {
 }
 
 function onBookingBrowserCollapseToggleClick() {
+  if (isSmallBookingViewport()) {
+    const opening = isBookingQueueCollapsed(state);
+    state.bookingBrowserWide = false;
+    state.bookingBrowserCollapsed = !opening;
+    state.bookingBrowserSmallQueueOpen = opening;
+    state.bookingBrowserStagesMenuOpen = false;
+    renderBookingWorkspace(elements, state);
+    renderBookingBrowserPanel();
+    if (opening) {
+      const selected = elements.bookingBrowserPanel.querySelector('[aria-current="true"]');
+      (selected || elements.bookingBrowserMfsp)?.focus({ preventScroll: true });
+      selected?.scrollIntoView({ block: "nearest" });
+    }
+    return;
+  }
   if (state.bookingBrowserWide && !state.bookingBrowserCollapsed) {
     onBookingBrowserSizeToggleClick();
     return;
@@ -4995,6 +5018,7 @@ async function loadBookingWorkspace(bookingId, options) {
   const settings = options || {};
   const changingBooking = String(state.selectedBookingId || "") !== String(bookingId);
   if (!canLeaveBookingWorkspace()) return false;
+  state.bookingBrowserSmallQueueOpen = false;
   state.bookingSearchRequestId = (state.bookingSearchRequestId || 0) + 1;
   const selectionSnapshot = settings.preserveSelection && !changingBooking ? createSelectionSnapshot() : null;
   if (changingBooking) {
@@ -5012,6 +5036,8 @@ async function loadBookingWorkspace(bookingId, options) {
     renderSelectionPanel(elements, state);
     clearSelectedMailPreview();
     renderBookingBrowserPanel();
+  } else {
+    renderBookingWorkspace(elements, state);
   }
   const requestId = state.bookingWorkspaceRequestId = (state.bookingWorkspaceRequestId || 0) + 1;
   const loadingStatus = message => {
@@ -5309,12 +5335,14 @@ function openBlueprintTransitionDialog(transition, transitionName) {
   dialog.innerHTML = [
     '<div class="booking-action-dialog-panel" role="dialog" aria-modal="true" aria-label="' + escapeHtml(transitionName) + '">',
     '<div class="blueprint-transition-dialog-heading">' + (reservationAssignment ? "" : '<span class="blueprint-transition-dialog-eyebrow">Workflow transition</span>') + '<h4>' + escapeHtml(transitionName) + '</h4>' + (reservationAssignment ? '<button type="button" class="reservation-assignment-close" data-dismiss data-dialog-dismiss aria-label="Close">&times;</button>' : "") + '</div>',
+    reservationAssignment ? '<p class="save-behavior-hint">Assign to reservations.</p>' : [
     '<div class="blueprint-transition-route" aria-label="Transition from ' + escapeHtml(previousState) + " to " + escapeHtml(nextState) + '">',
     '  <span class="blueprint-transition-state" style="--blueprint-state-color:' + previousColor + '">' + escapeHtml(previousState) + "</span>",
-    '  <span class="blueprint-transition-arrow" aria-hidden="true">â†’</span>',
+    '  <span class="blueprint-transition-arrow" aria-hidden="true">&rarr;</span>',
     '  <span class="blueprint-transition-state" style="--blueprint-state-color:' + nextColor + '">' + escapeHtml(nextState) + "</span>",
     "</div>",
-    reservationAssignment ? '<p class="save-behavior-hint">Assign &amp; continue saves the selected representative and moves this booking to <strong>' + escapeHtml(nextState) + '</strong>.</p>' : '<p class="blueprint-transition-confirmation">Are you sure you want to move this booking to <strong>' + escapeHtml(nextState) + '</strong>?</p>',
+    '<p class="blueprint-transition-confirmation">Are you sure you want to move this booking to <strong>' + escapeHtml(nextState) + '</strong>?</p>',
+    ].join(""),
     commissionTransition ? '<p>Antes de pasar este viaje a Reservas, se sincronizarÃ¡ automÃ¡ticamente el proyecto con Ezus, por lo que es probable que CRM se quede cargando unos segundos.</p>' : "",
     '<form class="booking-form">',
     fields.length ? fieldsHtml : "",
@@ -5414,7 +5442,7 @@ function initializeReservationSelector(dialog, options) {
   const render = () => {
     visible = options.filter(option => normalize(option.label).includes(normalize(search.value)));
     active = Math.max(0, visible.findIndex(option => option.value === value.value));
-    list.innerHTML = visible.map((option, index) => '<div class="reservation-selector-option" role="option" id="reservation-option-' + index + '" data-index="' + index + '" aria-selected="' + (option.value === value.value) + '"><span>' + escapeHtml(option.label) + '</span><span class="reservation-selector-check" aria-hidden="true">âœ“</span></div>').join('');
+    list.innerHTML = visible.map((option, index) => '<div class="reservation-selector-option" role="option" id="reservation-option-' + index + '" data-index="' + index + '" aria-selected="' + (option.value === value.value) + '"><span>' + escapeHtml(option.label) + '</span><span class="reservation-selector-check" aria-hidden="true">&#10003;</span></div>').join('');
     panel.querySelector('[data-no-results]').hidden = visible.length > 0;
     highlight();
   };
@@ -5663,11 +5691,16 @@ async function executeBlueprintTransition(transition, data, expectedBookingId, b
       if (!createdBooking) return;
       state.selectedBooking = createdBooking;
     }
+    if (Object.prototype.hasOwnProperty.call(data, "Reservation_Rep")) {
+      const relationships = await loadTeamRelationships();
+      if (String(state.selectedBookingId) !== bookingId) throw new Error("The selected booking changed. The transition was not executed.");
+      data = { ...data, Guest_Relations_Rep: resolveReservationGuestRelations(data.Reservation_Rep, relationships) };
+    }
     if (/^Assign\s+Reservation$/i.test(String(transition.name || "").trim())) {
       const reservationRep = { id: String(data.Reservation_Rep.id).trim() };
       let saved;
       try {
-        saved = await crmUpdateRecord(MODULES.bookings, { id: bookingId, Reservation_Rep: reservationRep });
+        saved = await crmUpdateRecord(MODULES.bookings, { id: bookingId, Reservation_Rep: reservationRep, Guest_Relations_Rep: data.Guest_Relations_Rep }, { trigger: [] });
       } catch (error) {
         throw new Error("Could not save Reservation Rep. The transition was not executed. " + (error?.message || ""));
       }
@@ -5677,7 +5710,7 @@ async function executeBlueprintTransition(transition, data, expectedBookingId, b
       if (String(state.selectedBookingId) !== bookingId) {
         throw new Error("Reservation Rep was saved on the original booking, but the selected booking changed. The transition was not executed.");
       }
-      if (state.selectedBooking) state.selectedBooking.Reservation_Rep = reservationRep;
+      if (state.selectedBooking) Object.assign(state.selectedBooking, { Reservation_Rep: reservationRep, Guest_Relations_Rep: data.Guest_Relations_Rep });
     }
     const context = {
       recordId: bookingId,
@@ -5755,7 +5788,7 @@ function setBlueprintTransitionButtonsBusy(busy) {
     dialog.setAttribute("aria-label", "Updating booking status");
     dialog.setAttribute("aria-describedby", "blueprint-loading-message");
     dialog.setAttribute("aria-busy", "true");
-    dialog.innerHTML = '<div class="mail-send-spinner" aria-hidden="true"></div><p id="blueprint-loading-message" role="status">Updating booking status… Please wait.</p>';
+    dialog.innerHTML = '<div class="mail-send-spinner" aria-hidden="true"></div><p id="blueprint-loading-message" role="status">Updating booking status... Please wait.</p>';
     dialog.addEventListener("cancel", event => event.preventDefault());
     document.body.appendChild(dialog);
     dialog.showModal();
@@ -6147,6 +6180,10 @@ async function openAccountingPrepayment(bookingId, prepaymentId) {
 }
 
 export async function init() {
+  window.matchMedia?.("(max-width: 1080px)").addEventListener("change", () => {
+    renderBookingWorkspace(elements, state);
+    renderBookingBrowserPanel();
+  });
   window.addEventListener("record-edit-lock-lost", event => {
     // A response from an old workspace must not look like a lock on the
     // newly selected booking. The coordinator itself remains resource-scoped.

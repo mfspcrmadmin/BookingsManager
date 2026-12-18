@@ -20,6 +20,16 @@ export async function loadTeamRelationships() {
   throw new Error("The full team directory could not be loaded.");
 }
 
+export function resolveReservationGuestRelations(reservationRep, records) {
+  const selected = id(reservationRep);
+  if (!selected) return null;
+  const matches = records.filter(row => id(row.User_ID) === selected && eligible(row, "Reservation_Rep"));
+  if (matches.length !== 1) throw new Error("Select a valid reservations rep. Review User Relationships.");
+  const guest = matches[0].Guest_Relations_Rep;
+  if (guest && !/^\d+$/.test(id(guest))) throw new Error("The reservations rep's Guest relations assignment is invalid. Review User Relationships.");
+  return id(guest) ? { id: id(guest) } : null;
+}
+
 export function buildBookingTeamPayload(booking, values, records) {
   const payload = { id: id(booking.id) };
   for (const field of ["Owner", "Sales_Rep", "Reservation_Rep"]) {
@@ -33,10 +43,13 @@ export function buildBookingTeamPayload(booking, values, records) {
   }
   const sales = records.find(row => id(row.User_ID) === id(values.Sales_Rep) && eligible(row, "Sales_Rep"));
   if (sales) {
-    for (const field of Object.keys(AUTO_ROLES)) {
+    for (const field of ["Accounting_Rep", "Hour_Rep"]) {
       if (sales[field] && !/^\d+$/.test(id(sales[field]))) throw new Error("The sales rep's assigned team is invalid. Review User Relationships.");
       payload[field] = id(sales[field]) ? { id: id(sales[field]) } : null;
     }
+  }
+  if (id(values.Reservation_Rep) !== id(booking.Reservation_Rep)) {
+    payload.Guest_Relations_Rep = resolveReservationGuestRelations(values.Reservation_Rep, records);
   }
   return payload;
 }
@@ -62,7 +75,7 @@ export function openBookingTeamDialog({ bookingId, isCurrent, onSaved }) {
   dialog.setAttribute("aria-labelledby", "booking-team-title");
   dialog.innerHTML = '<form><header><div><span class="team-eyebrow">TRIP MANAGEMENT</span><h2 id="booking-team-title">Edit trip team</h2><p data-context></p></div><button type="button" class="team-dismiss" data-close aria-label="Close dialog">&times;</button></header><div class="team-body"><div class="team-loading" role="status"><span class="team-spinner" aria-hidden="true"></span>Loading trip team…</div><div data-fields hidden>' +
     [["Owner", "Booking owner"], ["Sales_Rep", "Sales rep"], ["Reservation_Rep", "Reservations rep"]].map(([key, label]) => '<label class="team-field"><span>' + label + '</span><select name="' + key + '"' + (key !== "Reservation_Rep" ? ' required' : '') + '></select></label>').join("") +
-    '<section class="team-auto"><h3>Associated team</h3><p>Accounting, Guest relations and 24h follow the selected sales rep when Sales changes.</p><dl data-preview></dl></section></div><p data-status role="status" aria-live="polite"></p></div><footer><button type="button" class="button tertiary compact" data-close>Cancel</button><button type="submit" class="button compact" data-save disabled>Save team</button></footer></form>';
+    '<section class="team-auto"><h3>Associated team</h3><p>Guest relations follows Reservations rep. Accounting and 24h follow Sales rep.</p><dl data-preview></dl></section></div><p data-status role="status" aria-live="polite"></p></div><footer><button type="button" class="button tertiary compact" data-close>Cancel</button><button type="submit" class="button compact" data-save disabled>Save team</button></footer></form>';
   document.body.append(dialog);
   const form = dialog.querySelector("form"), status = dialog.querySelector("[data-status]"), save = dialog.querySelector("[data-save]");
   const loading = dialog.querySelector(".team-loading"), fields = dialog.querySelector("[data-fields]");
@@ -78,7 +91,11 @@ export function openBookingTeamDialog({ bookingId, isCurrent, onSaved }) {
   const values = () => Object.fromEntries(new FormData(form));
   const preview = () => {
     const selected = records.find(row => id(row.User_ID) === values().Sales_Rep && eligible(row, "Sales_Rep"));
-    const team = selected || booking;
+    const team = { ...(selected || booking), Guest_Relations_Rep: booking.Guest_Relations_Rep };
+    if (values().Reservation_Rep !== id(booking.Reservation_Rep)) {
+      const reservations = records.find(row => id(row.User_ID) === values().Reservation_Rep && eligible(row, "Reservation_Rep"));
+      team.Guest_Relations_Rep = reservations?.Guest_Relations_Rep || null;
+    }
     dialog.querySelector("[data-preview]").innerHTML = Object.entries(AUTO_ROLES).map(([field, label]) => '<div><dt>' + label + '</dt><dd>' + escapeHtml(getLookupName(team[field]) || "Not assigned") + '</dd></div>').join("");
   };
   form.addEventListener("change", preview);

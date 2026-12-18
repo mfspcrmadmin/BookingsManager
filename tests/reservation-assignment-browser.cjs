@@ -48,6 +48,8 @@ function extract(name) {
     assert.equal(await page.locator('.booking-action-dialog-dismiss').count(), 0);
     const search = page.getByRole('combobox', { name: 'Search representatives', exact: true });
     assert.equal(await search.isVisible(), false);
+    assert.equal(await page.locator('.blueprint-transition-route').count(), 0);
+    assert.equal(await page.getByText('Assign to reservations.', { exact: true }).count(), 1);
     const initialHeight = (await page.getByRole('dialog').boundingBox()).height;
     await select.click();
     assert.equal(await search.evaluate(el => el === document.activeElement), true);
@@ -64,7 +66,7 @@ function extract(name) {
     assert.match(await select.innerText(), /María Álvarez/);
     await select.click();
     assert.equal(await page.getByRole('option').count(), 30);
-    assert.equal(await page.locator('[role="option"][aria-selected="true"]').innerText(), 'María Álvarez\n✓');
+    assert.equal(await page.locator('[role="option"][aria-selected="true"] .reservation-selector-check').innerText(), '\u2713');
     await search.fill('does not exist');
     assert.equal(await page.getByText('No results found').isVisible(), true);
     await search.press('Enter');
@@ -79,10 +81,9 @@ function extract(name) {
     assert.equal(await submit.isEnabled(), true);
     const panel = page.getByRole('dialog');
     assert.equal(Math.round((await panel.boundingBox()).width), 500);
-    await page.screenshot({ path: '_local/artifacts/screenshots/reservation-assignment-desktop.png' });
     await submit.click();
     assert.deepEqual(await page.evaluate(() => window.sentData), { Reservation_Rep: { id: '2' } });
-    assert.equal(await page.getByRole('button', { name: 'Assigning…' }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Assigning...' }).isDisabled(), true);
     assert.equal(await page.getByRole('button', { name: 'Close', exact: true }).isDisabled(), true);
     await page.evaluate(() => window.failAssignment(new Error('CRM unavailable')));
     await page.getByText('CRM unavailable', { exact: true }).waitFor();
@@ -94,7 +95,6 @@ function extract(name) {
     const bounds = await page.locator('.reservation-selector-panel').boundingBox();
     assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 375);
     assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 720);
-    await page.screenshot({ path: '_local/artifacts/screenshots/reservation-assignment-narrow.png' });
     await search.press('Escape');
     await submit.click();
     await page.evaluate(() => window.finishAssignment({ partial: false }));

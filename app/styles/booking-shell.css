@@ -3727,7 +3727,7 @@ input.draft-select-checkbox:disabled { opacity: .5; cursor: default; }
 
 .booking-header-reference-group { display: inline-flex; align-items: baseline; gap: 10px; }
 .booking-header-title-separator { color: #98a2b3; font-weight: 400; }
-.booking-header-reference { color: #175cd3; font-size: inherit; font-weight: inherit; }
+.booking-header-reference { color: #9d2938; font-size: inherit; font-weight: inherit; }
 
 .booking-header .booking-header-agency-contact-line {
   grid-column: 1;
@@ -4480,3 +4480,36 @@ input.draft-select-checkbox:disabled { opacity: .5; cursor: default; }
 
 .ezus-date-confirmation { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-top: .65rem; }
 .ezus-date-confirmation [data-dates-status] { flex: 1 1 180px; font-size: .75rem; color: var(--text-muted, #64748b); }
+
+/* Compact confirmation, scoped separately from transaction editing. */
+.booking-prepayment-details.card-purchase-delete-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: 1px solid #e4e7ec; border-radius: 18px; box-shadow: 0 24px 80px #182b2540; }
+.card-purchase-delete-dialog::backdrop { background: #182b2566; backdrop-filter: blur(3px); }
+.card-purchase-delete-dialog .prepayment-edit-header { display: flex; align-items: center; gap: 14px; padding: 24px 24px 18px; border: 0; }
+.card-purchase-delete-dialog .card-purchase-delete-icon { display: grid; place-items: center; flex: 0 0 46px; height: 46px; border: 1px solid #fecaca; border-radius: 14px; background: #fff1f2; }
+.card-purchase-delete-dialog .card-purchase-delete-icon svg { width: 23px; height: 23px; color: #c43232; }
+.card-purchase-delete-dialog .prepayment-edit-header h3 { margin: 0; color: #263b32; font-size: 18px; line-height: 1.35; letter-spacing: -.3px; }
+.card-purchase-delete-dialog .card-purchase-delete-subtitle { margin: 5px 0 0; color: #667085; font-size: 12px; line-height: 1.5; }
+.card-purchase-delete-dialog .prepayment-edit-close { align-self: flex-start; margin-left: auto; }
+.card-purchase-delete-body { padding: 0 24px 22px; }
+.card-purchase-delete-record { display: grid; gap: 5px; padding: 14px 16px; border: 1px solid #e4e9e6; border-radius: 10px; background: #f7f9f8; overflow-wrap: anywhere; }
+.card-purchase-delete-record > span { color: #667085; font-size: 11px; font-weight: 500; }
+.card-purchase-delete-record > strong { color: #344b40; font-size: 14px; font-weight: 600; }
+.card-purchase-delete-body > p { margin: 16px 0 0; color: #667085; font-size: 13px; line-height: 1.65; }
+.card-purchase-delete-body > p > strong { display: block; color: #9c3426; font-weight: 500; }
+.card-purchase-delete-dialog footer { display: flex; justify-content: flex-end; flex-wrap: nowrap; gap: 10px; padding: 16px 24px; background: #fafbfa; }
+.card-purchase-delete-dialog footer .button { min-height: 40px; }
+.card-purchase-delete-dialog footer .button.tertiary:hover { background: #f2f4f3; border-color: #98a69e; }
+.card-purchase-delete-dialog footer .button.danger { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-color: #b42318; background: #b42318; color: #fff; }
+.card-purchase-delete-dialog footer .button.danger:hover:not(:disabled) { background: #912018; border-color: #912018; }
+.card-purchase-delete-dialog button:focus-visible { outline: 2px solid #b42318; outline-offset: 3px; }
+.card-purchase-delete-dialog [data-feedback][data-kind="loading"]::before { content: ""; flex: 0 0 18px; width: 18px; height: 18px; box-sizing: border-box; border: 2px solid #c5dcd0; border-top-color: #285445; border-radius: 50%; animation: card-purchases-refresh-spin .8s linear infinite; }
+.card-purchase-delete-dialog .prepayment-edit-close:disabled { opacity: .4; cursor: wait; }
+@media (prefers-reduced-motion: reduce) {
+  .card-purchase-delete-dialog [data-feedback][data-kind="loading"]::before { animation: none; }
+}
+@media (max-width: 480px) {
+  .card-purchase-delete-dialog .prepayment-edit-header { gap: 10px; padding: 20px 18px 16px; }
+  .card-purchase-delete-dialog .prepayment-edit-header h3 { font-size: 16px; }
+  .card-purchase-delete-body { padding: 0 18px 20px; }
+  .card-purchase-delete-dialog footer { padding: 14px 18px; }
+}
